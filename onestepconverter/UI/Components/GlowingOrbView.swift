@@ -199,7 +199,6 @@ struct OrbNeonGlowView: View {
                 .frame(width: diameter * 1.15, height: diameter * 1.15)
                 .blur(radius: 20)
         }
-        .drawingGroup()
     }
 
     // MARK: - Paleta Dinámica según Estado
