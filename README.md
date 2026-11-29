@@ -157,11 +157,14 @@ onestepconverter/
 
 ---
 
-## 📐 Metodología: Spec-Driven Development (SDD)
+## 📐 Metodología: Spec-Driven Development (OpenSpec)
 
-Este proyecto fue desarrollado íntegramente bajo la metodología **Spec-Driven Development (SDD)**:
-- Cada módulo, vista y ajuste técnico cuenta con una especificación previa en la carpeta `specs/`.
-- El código se implementa en ramas dedicadas (`feat/...`) verificando criterios de aceptación estrictos antes de su integración.
+Este proyecto utiliza **[OpenSpec](https://openspec.dev)** para Spec-Driven Development (SDD), manteniendo las especificaciones locales y flujos de agente como guía de desarrollo:
+- **`openspec/config.yaml`**: Contexto técnico del proyecto, reglas por artefacto y guías operativas en español.
+- **`openspec/specs/`**: Especificaciones base por capacidad (`video-ingestion`, `video-processing`, `file-integrity-and-trash`, `queue-ui-and-navigation`, `notifications-and-distribution`) junto con el respaldo histórico de fases anteriores en `openspec/specs/_legacy-backup/`.
+- **`openspec/changes/`**: Cambios aislados (propuestas, delta specs, diseño y tareas) gestionados con el CLI (`openspec list`, `openspec validate --all --strict`).
+- **Skills y Workflows OPSX (`.agents/`)**: Suite completa de 12 skills y 12 comandos instalados para Antigravity (`/opsx-propose`, `/opsx-explore`, `/opsx-apply`, `/opsx-update`, `/opsx-sync`, `/opsx-archive`, `/opsx-new`, `/opsx-continue`, `/opsx-ff`, `/opsx-bulk-archive`, `/opsx-verify`, `/opsx-onboard`).
+- **Control de versiones**: Los directorios locales de OpenSpec y agentes (`openspec/`, `.agents/`, `specs/`) se encuentran ignorados en `.gitignore`. Para inicializarlos en un entorno nuevo, ejecuta `openspec init --tools antigravity --language es`.
 
 ---
 

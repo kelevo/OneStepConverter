@@ -139,9 +139,16 @@ La interfaz sigue una estética **Dark Mode espacial / neón púrpura translu
 onestepconverter/
 ├── AGENTS.md
 ├── README.md
+├── .agents/
+│   ├── skills/                         # Skills de OpenSpec para Antigravity (openspec-*)
+│   └── workflows/                      # Workflows OPSX (/opsx-propose, /opsx-apply, /opsx-archive, etc.)
+├── openspec/
+│   ├── config.yaml                     # Configuración OpenSpec (schema spec-driven, contexto y reglas)
+│   ├── specs/                          # Fuente de verdad por capacidad (video-ingestion, video-processing, etc.)
+│   └── changes/                        # Propuestas activas y archivo histórico (changes/archive/)
 ├── scripts/
 │   └── build_dmg.sh                    # Script de compilación y empaquetado OneStepConverter.dmg
-├── specs/                              # Especificaciones de desarrollo (SDD)
+├── specs/                              # Historial de especificaciones iniciales (01–09)
 ├── onestepconverter/
 │   ├── onestepconverterApp.swift       # Punto de entrada, configuración de ventana (760x560)
 │   ├── App/
