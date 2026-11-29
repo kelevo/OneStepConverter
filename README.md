@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="OneStepConverter Logo" width="160" height="160" style="border-radius: 36px; box-shadow: 0 10px 30px rgba(124, 58, 237, 0.4);">
+  <img src="./assets/logo.png" alt="OneStepConverter Logo" width="160" height="160">
 </p>
 
 <h1 align="center">OneStepConverter</h1>
@@ -12,8 +12,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-blue?style=flat-square&logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square&logo=swift" alt="Swift 6">
-  <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon-purple?style=flat-square" alt="Apple Silicon">
-  <img src="https://img.shields.io/badge/Methodology-Spec--Driven%20Development-864AF9?style=flat-square" alt="Spec-Driven Development">
+  <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon-purple?style=flat-square&logo=apple" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Built%20with-OpenSpec-864AF9?style=flat-square" alt="Built with OpenSpec">
   <img src="https://img.shields.io/badge/License-Open%20Source-green?style=flat-square" alt="Open Source">
 </p>
 
@@ -32,13 +32,25 @@ Anteriormente, normalizar y comprimir lotes de video requería un flujo engorros
 ### La solución en un solo paso
 **OneStepConverter** reemplaza todo ese flujo en una sola pasada directa:
 - **Inspección automática (`ffprobe`):** Analiza códecs, resoluciones, bitrate y duración exacta en microsegundos.
-- **Ingesta por Lote (hasta 40 videos):** Soporta arrastrar y soltar (Drag & Drop) o selección nativa de carpetas con escaneo recursivo inteligente.
-- **Regla de Umbral de Compresión (< 300MB) y Conversión sin Aumento de Peso:** La regla de los 300 MB aplica exclusivamente a la compresión: los videos menores a 300 MB no se comprimen innecesariamente para no degradarlos. Cuando el usuario selecciona **CONVERTIR** (o el archivo es < 300 MB), se realiza un remuxeo directo ultra rápido (`-c copy` / `-tag:v hvc1` para HEVC) garantizando que el peso del archivo **nunca aumente**. Si el usuario activa la compresión en archivos $\ge$ 300 MB, se aplica compresión balanceada universal (`-crf 26`).
-- **Modo Privado:** Enmascara dinámicamente los nombres reales de los videos en la interfaz (mostrando "Video 1", "Video 2", etc.) para proteger la privacidad durante grabaciones o uso en público.
+- **Ingesta Múltiple de Carpetas y Videos (hasta 40 videos):** Soporta arrastrar y soltar (Drag & Drop) o seleccionar simultáneamente **múltiples carpetas completas y/o múltiples videos** con escaneo recursivo inteligente.
+- **Agrupación por Carpetas y Modo Privado:** En la vista **PROCESANDO**, los videos se agrupan visualmente bajo encabezados por carpeta de origen. Con el **Modo Privado** activo, tanto las carpetas como los videos se enmascaran automáticamente (`Carpeta 1`, `Carpeta 2`, `Video 1`, `Video 2`, etc.).
+- **Regla de Umbral de Compresión (< 300MB) y Conversión sin Aumento de Peso:** La regla de los 300 MB aplica exclusivamente a la compresión: los videos menores a 300 MB no se comprimen innecesariamente para no degradarlos. Cuando el usuario selecciona **PROCESAR** sin compresión (o el archivo es < 300 MB), se realiza un remuxeo directo ultra rápido (`-c copy` / `-tag:v hvc1` para HEVC) garantizando que el peso del archivo **nunca aumente**. Si el usuario activa la compresión en archivos $\ge$ 300 MB, se aplica compresión balanceada universal (`-crf 26`).
 - **Formatos Universales:** Soporte de salida en **MP4** ("tipo Android", universalmente compatible en cualquier reproductor), **MOV** o extracción de pista de audio en **MP3**.
-- **Monitoreo de Progreso y ETA en tiempo real:** Lectura precisa del pipe de FFmpeg para calcular porcentaje exacto y tiempo restante estimado en lenguaje natural.
+- **Monitoreo de Progreso, Logs y ETA en tiempo real:** Lectura precisa del pipe de FFmpeg para calcular porcentaje exacto, tiempo restante en formato natural (*"1 hora y 10 minutos"*) y visor de logs de diagnóstico por video.
 - **Seguridad Absoluta de Archivos:** Valida la integridad del archivo resultante (`terminationStatus == 0`, tamaño > 0, duración concordante) antes de mover el archivo original a la **Papelera de macOS** mediante `FileManager.trashItem`.
-- **Métricas de Reducción y Notificaciones:** Resumen detallado del espacio recuperado en disco y alertas nativas del sistema con `UserNotifications`.
+- **Pantalla Final Unificada y Notificaciones Resilientes:** Al concluir el lote, muestra directamente en la zona de arrastre el espacio recuperado (*"Se lograron reducir 10GB"*) listo para un nuevo lote, enviando una notificación silenciosa con sonido nativo y fallback garantizado en macOS.
+
+---
+
+## 📸 Capturas de la Aplicación (V2)
+
+| Inicio (Dropzone Múltiple) | Confirmación y Opciones |
+| :---: | :---: |
+| ![Inicio V2](assets/InicioV2.png) | ![Confirmar Compresión V2](assets/ConfirmarCompresionV2.png) |
+
+| Procesando (Agrupado por Carpeta) | Proceso Completado (Vista Unificada) |
+| :---: | :---: |
+| ![Procesando V2](assets/ConvirtiendoV2.png) | ![Conversión Completada V2](assets/ConversionCompletadaV2.png) |
 
 ---
 
@@ -157,11 +169,14 @@ onestepconverter/
 
 ---
 
-## 📐 Metodología: Spec-Driven Development (SDD)
+## 📐 Metodología: Spec-Driven Development (OpenSpec)
 
-Este proyecto fue desarrollado íntegramente bajo la metodología **Spec-Driven Development (SDD)**:
-- Cada módulo, vista y ajuste técnico cuenta con una especificación previa en la carpeta `specs/`.
-- El código se implementa en ramas dedicadas (`feat/...`) verificando criterios de aceptación estrictos antes de su integración.
+Este proyecto utiliza **[OpenSpec](https://openspec.dev)** para Spec-Driven Development (SDD), manteniendo las especificaciones locales y flujos de agente como guía de desarrollo:
+- **`openspec/config.yaml`**: Contexto técnico del proyecto, reglas por artefacto y guías operativas en español.
+- **`openspec/specs/`**: Especificaciones base por capacidad (`video-ingestion`, `video-processing`, `file-integrity-and-trash`, `queue-ui-and-navigation`, `notifications-and-distribution`) junto con el respaldo histórico de fases anteriores en `openspec/specs/_legacy-backup/`.
+- **`openspec/changes/`**: Cambios aislados (propuestas, delta specs, diseño y tareas) gestionados con el CLI (`openspec list`, `openspec validate --all --strict`).
+- **Skills y Workflows OPSX (`.agents/`)**: Suite completa de 12 skills y 12 comandos instalados para Antigravity (`/opsx-propose`, `/opsx-explore`, `/opsx-apply`, `/opsx-update`, `/opsx-sync`, `/opsx-archive`, `/opsx-new`, `/opsx-continue`, `/opsx-ff`, `/opsx-bulk-archive`, `/opsx-verify`, `/opsx-onboard`).
+- **Control de versiones**: Los directorios locales de OpenSpec y agentes (`openspec/`, `.agents/`, `specs/`) se encuentran ignorados en `.gitignore`. Para inicializarlos en un entorno nuevo, ejecuta `openspec init --tools antigravity --language es`.
 
 ---
 

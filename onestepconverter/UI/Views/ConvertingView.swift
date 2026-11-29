@@ -22,28 +22,35 @@ struct ConvertingView: View {
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                // Título superior
-                Text("CONVIRTIENDO")
+                // Título superior (V2: PROCESANDO)
+                Text("PROCESANDO")
                     .screenTitleStyle()
                     .padding(.top, 24)
                     .padding(.bottom, 16)
 
-                // Lista de videos con desvanecimiento superior e inferior suave (Figma)
+                // Lista de videos agrupados por carpeta con desvanecimiento superior e inferior suave (ConvirtiendoV2.png)
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 12) {
-                        ForEach(Array(viewModel.items.enumerated()), id: \.element.id) { index, item in
-                            VideoRowView(
-                                item: item,
-                                index: index + 1,
-                                isPrivateMode: viewModel.options.isPrivateMode,
-                                shouldCompress: viewModel.options.shouldCompress,
-                                onCancel: {
-                                    viewModel.cancelItem(id: item.id)
-                                },
-                                onRemove: {
-                                    viewModel.removeItem(id: item.id)
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        ForEach(viewModel.groupedItems) { group in
+                            VStack(alignment: .leading, spacing: 10) {
+                                // Encabezado tipo cápsula púrpura con nombre real o "Carpeta N" en Modo Privado
+                                folderHeaderPill(for: group)
+
+                                ForEach(group.entries) { entry in
+                                    VideoRowView(
+                                        item: entry.item,
+                                        index: entry.globalIndex,
+                                        isPrivateMode: viewModel.options.isPrivateMode,
+                                        shouldCompress: viewModel.options.shouldCompress,
+                                        onCancel: {
+                                            viewModel.cancelItem(id: entry.item.id)
+                                        },
+                                        onRemove: {
+                                            viewModel.removeItem(id: entry.item.id)
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                     .padding(.horizontal, 48)
@@ -77,6 +84,32 @@ struct ConvertingView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Encabezado de Carpeta (ConvirtiendoV2.png)
+    private func folderHeaderPill(for group: VideoFolderGroup) -> some View {
+        let title = viewModel.options.isPrivateMode
+            ? "Carpeta \(group.folderIndex)"
+            : group.folderName
+
+        return HStack {
+            Text(title)
+                .font(Font.custom("Inter-Regular_SemiBold", size: 12))
+                .foregroundStyle(Color.white.opacity(0.95))
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(AppTheme.Colors.folderHeaderBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+        .opacity(group.isAllQueued ? 0.45 : 1.0)
     }
 
     // MARK: - Footer de Progreso Global (Convirtiendo_2.png)

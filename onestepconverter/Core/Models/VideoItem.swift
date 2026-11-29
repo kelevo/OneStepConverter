@@ -68,6 +68,17 @@ nonisolated struct VideoItem: Identifiable, Sendable {
         self.failureLog = failureLog
     }
 
+    /// Ruta absoluta de la carpeta padre del archivo original
+    var sourceFolderPath: String {
+        sourceURL.deletingLastPathComponent().path
+    }
+
+    /// Nombre visible de la carpeta padre del archivo original
+    var sourceFolderName: String {
+        let name = sourceURL.deletingLastPathComponent().lastPathComponent
+        return name.isEmpty ? "Carpeta" : name
+    }
+
     /// URL temporal de procesamiento en la misma carpeta origen
     var temporaryOutputURL: URL {
         sourceURL

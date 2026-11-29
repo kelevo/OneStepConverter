@@ -87,7 +87,7 @@ struct DropzoneView: View {
         case .importing:
             return "AGREGANDO VIDEOS"
         case .idle, .draggingOver, .readyToConvert:
-            return "ARRASTRA TUS VÍDEOS AQUÍ"
+            return "ARRASTRA TUS VÍDEOS O CARPETAS AQUÍ"
         }
     }
 
@@ -189,15 +189,15 @@ struct DropzoneView: View {
     // MARK: - Bloque de Métricas del Último Lote (media_1795536487854_67de9ce7.png)
     private func lastBatchMetricsBlock(_ metrics: LastBatchMetrics) -> some View {
         VStack(spacing: 6) {
-            // Línea 1 destacada: "10GB en reducción" o "Conversión finalizada"
+            // Línea 1 destacada: "Se lograron reducir 10GB" o "Conversión finalizada"
             if metrics.hasStorageSavings {
                 HStack(spacing: 5) {
-                    Text(metrics.formattedTotalSaved)
-                        .font(Font.custom("Inter-Regular_Bold", size: 18))
+                    Text("Se lograron reducir")
+                        .font(Font.custom("Inter-Regular_SemiBold", size: 18))
                         .foregroundStyle(Color.white)
 
-                    Text("en reducción")
-                        .font(Font.custom("Inter-Regular", size: 18))
+                    Text(metrics.formattedTotalSaved)
+                        .font(Font.custom("Inter-Regular_Bold", size: 18))
                         .foregroundStyle(Color.white)
                 }
             } else {
@@ -258,11 +258,11 @@ struct DropzoneView: View {
                     }
                 }
 
-                // Botón derecho "COMPRIMIR Y CONVERTIR" (o "CONVERTIR")
+                // Botón derecho "PROCESAR" (ConfirmarCompresionV2.png)
                 Button(action: {
                     viewModel.startConversion()
                 }) {
-                    Text(viewModel.options.shouldCompress ? "COMPRIMIR Y CONVERTIR" : "CONVERTIR")
+                    Text("PROCESAR")
                         .font(AppTheme.Typography.buttonFontFallback)
                         .tracking(AppTheme.Typography.buttonTracking)
                         .foregroundStyle(AppTheme.Colors.textPrimary)
@@ -303,11 +303,11 @@ struct DropzoneView: View {
             }
             .transition(.opacity.combined(with: .scale(scale: 0.98)))
         } else {
-            // Estado estándar: "SELECCIONAR CARPETA"
+            // Estado estándar: "SELECCIONAR CARPETA(S) O VÍDEOS"
             Button(action: {
                 viewModel.openFolderPicker()
             }) {
-                Text("SELECCIONAR CARPETA")
+                Text("SELECCIONAR CARPETA(S) O VÍDEOS")
                     .font(AppTheme.Typography.buttonFontFallback)
                     .tracking(AppTheme.Typography.buttonTracking)
                     .foregroundStyle(AppTheme.Colors.textPrimary)

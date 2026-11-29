@@ -27,7 +27,9 @@ Packages/
 Package.pins
 Package.resolved
 
-# Specs & AI Agent configs
+# Specs, OpenSpec & AI Agent configs
 .agent/
 .agents/
+openspec/
+.openspec/
 specs/
