@@ -70,6 +70,8 @@ enum AppTheme {
         static let errorRed             = Color(hex: "#EF4444")
         /// Rojo oscuro para degradado de error (#DC2626)
         static let errorRedDark         = Color(hex: "#DC2626")
+        /// Fondo púrpura de la cápsula de encabezado de carpeta en Procesando (V2)
+        static let folderHeaderBackground = Color(hex: "#451A99").opacity(0.85)
     }
 
     // MARK: - Degradados
@@ -117,10 +119,10 @@ enum AppTheme {
 
     // MARK: - Tipografía
     enum Typography {
-        /// Título principal — "ARRASTRA TUS VÍDEOS AQUÍ" (Inter Bold 30pt, -20%)
-        static let screenTitleFont = Font.custom("Inter-Regular_Bold", size: 30)
-        static let screenTitleFallback = Font.custom("Inter", size: 30).weight(.bold)
-        static let screenTitleTracking: CGFloat = 2.0
+        /// Título principal — "ARRASTRA TUS VÍDEOS O CARPETAS AQUÍ" (Inter Bold 24pt, -20% respecto a V1)
+        static let screenTitleFont = Font.custom("Inter-Regular_Bold", size: 24)
+        static let screenTitleFallback = Font.custom("Inter", size: 24).weight(.bold)
+        static let screenTitleTracking: CGFloat = 1.6
 
         /// Botón cápsula — "SELECCIONAR CARPETA" (Inter SemiBold 13pt)
         static let buttonFont = Font.custom("Inter-Regular_SemiBold", size: 13)
@@ -167,13 +169,13 @@ enum AppTheme {
         /// Espaciado exacto entre orbe y botón (Figma: 41 pt)
         static let orbToButtonSpacing: CGFloat = 41
 
-        /// Botón "SELECCIONAR CARPETA" (Figma: 230 x 43 pt)
-        static let buttonWidth: CGFloat = 230
+        /// Botón "SELECCIONAR CARPETA(S) O VÍDEOS" (V2: 310 x 43 pt)
+        static let buttonWidth: CGFloat = 310
         static let buttonHeight: CGFloat = 43
 
-        /// Botones de acción en ConfirmarCompresion_2
+        /// Botones de acción en ConfirmarCompresionV2 (CANCELAR + PROCESAR)
         static let confirmCancelButtonWidth: CGFloat = 150
-        static let confirmConvertButtonWidth: CGFloat = 240
+        static let confirmConvertButtonWidth: CGFloat = 150
         static let optionsSpacing: CGFloat = 38
 
         /// Luces de fondo (Figma: 591 x 591 pt con blur 400)

@@ -36,6 +36,26 @@ nonisolated struct LastBatchMetrics: Sendable {
     let hasStorageSavings: Bool
 }
 
+/// Entrada de video indexada dentro de una agrupación por carpeta (V2)
+nonisolated struct VideoFolderEntry: Identifiable, Sendable {
+    let globalIndex: Int
+    let item: VideoItem
+    var id: UUID { item.id }
+}
+
+/// Grupo ordenado de videos pertenecientes a una misma carpeta padre (V2)
+nonisolated struct VideoFolderGroup: Identifiable, Sendable {
+    let id: String
+    let folderName: String
+    let folderIndex: Int
+    let entries: [VideoFolderEntry]
+
+    /// Indica si todos los videos de esta carpeta aún están en espera
+    var isAllQueued: Bool {
+        entries.allSatisfy { $0.item.status == .queued || $0.item.status == .ready }
+    }
+}
+
 /// Gestiona la cola de videos a procesar, su inspección, conversión con FFmpeg y estados de navegación.
 @Observable
 @MainActor
@@ -233,7 +253,33 @@ final class QueueViewModel {
         bringAppToFront()
     }
 
-    /// Dispara el selector nativo de macOS para elegir carpeta o múltiples archivos
+    /// Videos agrupados por carpeta padre preservando el orden de aparición
+    var groupedItems: [VideoFolderGroup] {
+        var folderOrder: [String] = []
+        var folderNames: [String: String] = [:]
+        var entriesByFolder: [String: [VideoFolderEntry]] = [:]
+
+        for (idx, item) in items.enumerated() {
+            let path = item.sourceFolderPath
+            if entriesByFolder[path] == nil {
+                folderOrder.append(path)
+                folderNames[path] = item.sourceFolderName
+                entriesByFolder[path] = []
+            }
+            entriesByFolder[path]?.append(VideoFolderEntry(globalIndex: idx + 1, item: item))
+        }
+
+        return folderOrder.enumerated().map { groupOffset, path in
+            VideoFolderGroup(
+                id: path,
+                folderName: folderNames[path] ?? "Carpeta",
+                folderIndex: groupOffset + 1,
+                entries: entriesByFolder[path] ?? []
+            )
+        }
+    }
+
+    /// Dispara el selector nativo de macOS para elegir múltiples carpetas o videos
     func openFolderPicker() {
         guard uiState != .importing else { return }
 
@@ -241,7 +287,7 @@ final class QueueViewModel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Selecciona una carpeta o videos (máximo 40 videos por lote)."
+        panel.message = "Selecciona una o más carpetas o videos (máximo 40 videos por lote)."
         panel.prompt = "Seleccionar"
 
         var allowedTypes: [UTType] = [
