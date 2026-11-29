@@ -5,6 +5,7 @@
 //  Motor de procesamiento con FFmpeg, streaming de progreso y cálculo de ETA en tiempo real.
 //
 
+import Darwin
 import Foundation
 
 /// Capturador de logs de error thread-safe para Swift Concurrency
@@ -22,6 +23,28 @@ nonisolated final class ProcessLogCapture: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return buffer
+    }
+}
+
+/// Limitador de frecuencia (throttling) thread-safe para evitar saturar @MainActor con eventos de pipe:1
+nonisolated final class ProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private let minInterval: TimeInterval
+    private var lastEmit: Date = .distantPast
+
+    nonisolated init(minInterval: TimeInterval = 0.20) {
+        self.minInterval = minInterval
+    }
+
+    nonisolated func shouldEmit() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = Date()
+        if now.timeIntervalSince(lastEmit) >= minInterval {
+            lastEmit = now
+            return true
+        }
+        return false
     }
 }
 
@@ -49,6 +72,35 @@ actor VideoProcessor {
     private var currentProcess: Process?
     private var currentTempURL: URL?
     private var isCancelled: Bool = false
+    private var cachedVideoToolboxAvailable: Bool?
+
+    /// Límite seguro de hilos CPU (~50% de núcleos lógicos, mínimo 2) para evitar saturar el sistema
+    private var safeThreadCount: Int {
+        max(2, Int(Double(ProcessInfo.processInfo.activeProcessorCount) * 0.50))
+    }
+
+    /// Detecta una vez si el binario FFmpeg soporta codificación por hardware Apple VideoToolbox
+    private func isVideoToolboxAvailable(ffmpegPath: String) -> Bool {
+        if let cached = cachedVideoToolboxAvailable { return cached }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+        proc.arguments = ["-hide_banner", "-encoders"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            let out = String(data: data, encoding: .utf8) ?? ""
+            let available = out.contains("h264_videotoolbox")
+            cachedVideoToolboxAvailable = available
+            return available
+        } catch {
+            cachedVideoToolboxAvailable = false
+            return false
+        }
+    }
 
     /// Procesa un VideoItem según las opciones seleccionadas y reporta progreso, ETA y tamaño proyectado.
     func process(
@@ -64,14 +116,81 @@ actor VideoProcessor {
         let tempURL = item.temporaryOutputURL
         currentTempURL = tempURL
 
+        let effectiveCompress = item.shouldApplyCompression(userOption: options.shouldCompress)
+        let needsVideoEncode = requiresVideoEncoding(for: item, options: options, shouldCompress: effectiveCompress)
+        let canUseHardware = needsVideoEncode && isVideoToolboxAvailable(ffmpegPath: ffmpegPath)
+
+        // Estimación inicial del tamaño de salida (videos < 300MB no se comprimen)
+        let initialEstimate: Int64 = {
+            if options.outputFormat == .mp3 {
+                return Int64(item.durationSeconds * 16000)
+            } else if effectiveCompress {
+                return max(1024, Int64(Double(item.fileSizeBytes) * 0.35))
+            } else {
+                return item.fileSizeBytes
+            }
+        }()
+
+        onProgress(0.0, nil, initialEstimate)
+
+        if canUseHardware {
+            do {
+                let hwArgs = buildArguments(for: item, options: options, tempURL: tempURL, useHardware: true)
+                return try await runFFmpeg(
+                    ffmpegPath: ffmpegPath,
+                    arguments: hwArgs,
+                    item: item,
+                    tempURL: tempURL,
+                    effectiveCompress: effectiveCompress,
+                    initialEstimate: initialEstimate,
+                    onProgress: onProgress
+                )
+            } catch VideoProcessingError.cancelled {
+                throw VideoProcessingError.cancelled
+            } catch {
+                // Fallback transparente a libx264 acotado en CPU si VideoToolbox falla con algún stream exótico
+                guard !isCancelled else { throw VideoProcessingError.cancelled }
+                let swArgs = buildArguments(for: item, options: options, tempURL: tempURL, useHardware: false)
+                return try await runFFmpeg(
+                    ffmpegPath: ffmpegPath,
+                    arguments: swArgs,
+                    item: item,
+                    tempURL: tempURL,
+                    effectiveCompress: effectiveCompress,
+                    initialEstimate: initialEstimate,
+                    onProgress: onProgress
+                )
+            }
+        } else {
+            let swArgs = buildArguments(for: item, options: options, tempURL: tempURL, useHardware: false)
+            return try await runFFmpeg(
+                ffmpegPath: ffmpegPath,
+                arguments: swArgs,
+                item: item,
+                tempURL: tempURL,
+                effectiveCompress: effectiveCompress,
+                initialEstimate: initialEstimate,
+                onProgress: onProgress
+            )
+        }
+    }
+
+    private func runFFmpeg(
+        ffmpegPath: String,
+        arguments: [String],
+        item: VideoItem,
+        tempURL: URL,
+        effectiveCompress: Bool,
+        initialEstimate: Int64,
+        onProgress: @Sendable @escaping (_ progress: Double, _ etaSeconds: Double?, _ estimatedBytes: Int64?) -> Void
+    ) async throws -> URL {
         // Eliminar residuo temporal si existiese
         try? FileManager.default.removeItem(at: tempURL)
-
-        let arguments = buildArguments(for: item, options: options, tempURL: tempURL)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: ffmpegPath)
         process.arguments = arguments
+        process.qualityOfService = .utility
         currentProcess = process
 
         let progressPipe = Pipe()
@@ -81,24 +200,9 @@ actor VideoProcessor {
 
         let startTime = Date()
         let totalMicros = item.durationSeconds * 1_000_000.0
-        let effectiveCompress = item.shouldApplyCompression(userOption: options.shouldCompress)
+        let throttle = ProgressThrottle(minInterval: 0.20)
 
-        // Estimación inicial del tamaño de salida (videos < 300MB no se comprimen)
-        let initialEstimate: Int64 = {
-            if options.outputFormat == .mp3 {
-                // ~128 kbps * duración
-                return Int64(item.durationSeconds * (16000))
-            } else if effectiveCompress {
-                // Proyección base ~35% del tamaño original para CRF 26
-                return max(1024, Int64(Double(item.fileSizeBytes) * 0.35))
-            } else {
-                return item.fileSizeBytes
-            }
-        }()
-
-        onProgress(0.0, nil, initialEstimate)
-
-        // Configurar lector continuo de progreso
+        // Configurar lector continuo de progreso con throttling a 5 Hz (200 ms)
         let fileHandle = progressPipe.fileHandleForReading
         let logCapture = ProcessLogCapture()
 
@@ -123,7 +227,7 @@ actor VideoProcessor {
                 }
             }
 
-            if let micros = currentOutTimeUs, totalMicros > 0 {
+            if let micros = currentOutTimeUs, totalMicros > 0, throttle.shouldEmit() {
                 let rawProgress = micros / totalMicros
                 let progress = min(0.99, max(0.0, rawProgress))
 
@@ -160,6 +264,8 @@ actor VideoProcessor {
         return try await withTaskCancellationHandler {
             do {
                 try process.run()
+                // Reducir prioridad UNIX del subproceso FFmpeg (nice +10) para no ralentizar apps en primer plano
+                setpriority(PRIO_PROCESS, id_t(process.processIdentifier), 10)
                 process.waitUntilExit()
 
                 fileHandle.readabilityHandler = nil
@@ -196,6 +302,18 @@ actor VideoProcessor {
         }
     }
 
+    /// Determina si la tarea requiere recodificación de video (candidata a Apple VideoToolbox)
+    private func requiresVideoEncoding(for item: VideoItem, options: ConversionOptions, shouldCompress: Bool) -> Bool {
+        switch options.outputFormat {
+        case .mp3:
+            return false
+        case .mp4:
+            return shouldCompress || !isMp4CompatibleVideoCodec(item.videoCodec)
+        case .mov:
+            return shouldCompress || !isMovCompatibleVideoCodec(item.videoCodec)
+        }
+    }
+
     /// Cancela de inmediato el proceso en ejecución y limpia los archivos temporales
     func cancel() {
         isCancelled = true
@@ -210,11 +328,20 @@ actor VideoProcessor {
     }
 
     // MARK: - Generación de Argumentos FFmpeg
-    private func buildArguments(for item: VideoItem, options: ConversionOptions, tempURL: URL) -> [String] {
-        var args = [
-            "-y",
-            "-i", item.sourceURL.path
-        ]
+    private func buildArguments(
+        for item: VideoItem,
+        options: ConversionOptions,
+        tempURL: URL,
+        useHardware: Bool
+    ) -> [String] {
+        let threads = safeThreadCount
+        var args = ["-y", "-threads", "\(threads)"]
+
+        if useHardware {
+            args.append(contentsOf: ["-hwaccel", "videotoolbox"])
+        }
+
+        args.append(contentsOf: ["-i", item.sourceURL.path])
 
         // Regla de negocio: la regla de los 300MB aplica exclusivamente a la compresión.
         // Si el usuario eligió CONVERTIR (shouldCompress == false), se convierten todos los videos sin filtro de 300MB.
@@ -234,15 +361,27 @@ actor VideoProcessor {
 
             if shouldCompress {
                 // Modo equilibrado / alta compresión compatible universal (para videos >= 300MB)
-                args.append(contentsOf: [
-                    "-c:v", "libx264",
-                    "-preset", "medium",
-                    "-crf", "26",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
-                    "-b:a", "128k",
-                    "-movflags", "+faststart"
-                ])
+                if useHardware {
+                    args.append(contentsOf: [
+                        "-c:v", "h264_videotoolbox",
+                        "-q:v", "52",
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        "-b:a", "128k",
+                        "-movflags", "+faststart"
+                    ])
+                } else {
+                    args.append(contentsOf: [
+                        "-c:v", "libx264",
+                        "-preset", "fast",
+                        "-crf", "26",
+                        "-x264-params", "threads=\(threads)",
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        "-b:a", "128k",
+                        "-movflags", "+faststart"
+                    ])
+                }
             } else {
                 // Modo Conversión Pura: CERO AUMENTO DE TAMAÑO
                 let canCopyVideo = isMp4CompatibleVideoCodec(item.videoCodec)
@@ -270,15 +409,24 @@ actor VideoProcessor {
                     ])
                 } else {
                     // Formato fuente obsoleto no compatible con MP4 (ej. MPEG-2 de archivos .ts): transcodificación segura sin inflar peso
-                    var transcodeArgs = [
-                        "-c:v", "libx264",
-                        "-preset", "fast",
-                        "-crf", "26",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k",
-                        "-movflags", "+faststart"
-                    ]
+                    var transcodeArgs: [String] = useHardware
+                        ? [
+                            "-c:v", "h264_videotoolbox",
+                            "-pix_fmt", "yuv420p",
+                            "-c:a", "aac",
+                            "-b:a", "128k",
+                            "-movflags", "+faststart"
+                        ]
+                        : [
+                            "-c:v", "libx264",
+                            "-preset", "fast",
+                            "-crf", "26",
+                            "-x264-params", "threads=\(threads)",
+                            "-pix_fmt", "yuv420p",
+                            "-c:a", "aac",
+                            "-b:a", "128k",
+                            "-movflags", "+faststart"
+                        ]
                     // Techo de bitrate basado en el archivo original para garantizar que nunca aumente
                     if item.durationSeconds > 0 {
                         let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
@@ -289,7 +437,11 @@ actor VideoProcessor {
                                 "-maxrate", "\(targetBitrateKbps)k",
                                 "-bufsize", "\(targetBitrateKbps * 2)k"
                             ])
+                        } else if useHardware {
+                            transcodeArgs.append(contentsOf: ["-q:v", "55"])
                         }
+                    } else if useHardware {
+                        transcodeArgs.append(contentsOf: ["-q:v", "55"])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }
@@ -306,14 +458,25 @@ actor VideoProcessor {
             ])
 
             if shouldCompress {
-                args.append(contentsOf: [
-                    "-c:v", "libx264",
-                    "-preset", "medium",
-                    "-crf", "26",
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
-                    "-b:a", "128k"
-                ])
+                if useHardware {
+                    args.append(contentsOf: [
+                        "-c:v", "h264_videotoolbox",
+                        "-q:v", "52",
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        "-b:a", "128k"
+                    ])
+                } else {
+                    args.append(contentsOf: [
+                        "-c:v", "libx264",
+                        "-preset", "fast",
+                        "-crf", "26",
+                        "-x264-params", "threads=\(threads)",
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        "-b:a", "128k"
+                    ])
+                }
             } else {
                 // Modo Conversión a MOV sin compresión: remux instantáneo para fuentes compatibles
                 let canCopyVideo = isMovCompatibleVideoCodec(item.videoCodec)
@@ -329,22 +492,36 @@ actor VideoProcessor {
                         "-b:a", "128k"
                     ])
                 } else {
-                    var transcodeArgs = [
-                        "-c:v", "libx264",
-                        "-preset", "fast",
-                        "-crf", "26",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k"
-                    ]
+                    var transcodeArgs: [String] = useHardware
+                        ? [
+                            "-c:v", "h264_videotoolbox",
+                            "-pix_fmt", "yuv420p",
+                            "-c:a", "aac",
+                            "-b:a", "128k"
+                        ]
+                        : [
+                            "-c:v", "libx264",
+                            "-preset", "fast",
+                            "-crf", "26",
+                            "-x264-params", "threads=\(threads)",
+                            "-pix_fmt", "yuv420p",
+                            "-c:a", "aac",
+                            "-b:a", "128k"
+                        ]
                     if item.durationSeconds > 0 {
                         let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
                         if originalBitrateKbps > 100 {
+                            let targetBitrateKbps = max(100, Int(Double(originalBitrateKbps) * 0.88))
                             transcodeArgs.append(contentsOf: [
-                                "-maxrate", "\(originalBitrateKbps)k",
-                                "-bufsize", "\(originalBitrateKbps * 2)k"
+                                "-b:v", "\(targetBitrateKbps)k",
+                                "-maxrate", "\(targetBitrateKbps)k",
+                                "-bufsize", "\(targetBitrateKbps * 2)k"
                             ])
+                        } else if useHardware {
+                            transcodeArgs.append(contentsOf: ["-q:v", "55"])
                         }
+                    } else if useHardware {
+                        transcodeArgs.append(contentsOf: ["-q:v", "55"])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }

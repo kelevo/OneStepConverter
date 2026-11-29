@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="OneStepConverter Logo" width="160" height="160" style="border-radius: 36px; box-shadow: 0 10px 30px rgba(124, 58, 237, 0.4);">
+  <img src="./assets/logo.png" alt="OneStepConverter Logo" width="160" height="160">
 </p>
 
 <h1 align="center">OneStepConverter</h1>

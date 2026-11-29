@@ -445,6 +445,7 @@ struct DropzoneView: View {
                 .blur(radius: AppTheme.Dimensions.backgroundLightBlur)
                 .offset(x: 260, y: 190)
         }
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 }

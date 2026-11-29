@@ -155,6 +155,7 @@ struct ConvertingView: View {
                 .blur(radius: 120)
                 .offset(x: 140, y: 100)
         }
+        .drawingGroup()
     }
 }
 

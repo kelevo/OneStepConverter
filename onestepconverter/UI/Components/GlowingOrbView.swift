@@ -139,54 +139,67 @@ struct OrbNeonGlowView: View {
     var diameter: CGFloat = AppTheme.Dimensions.orbDiameter
     var accentColor: Color = AppTheme.Colors.neonPurple
     var isTargeted: Bool = false
+    var isAnimated: Bool = true
 
     private var isErrorState: Bool {
         accentColor == AppTheme.Colors.errorRed
     }
 
     var body: some View {
-        PhaseAnimator([false, true]) { isPulsing in
-            ZStack {
-                // Halo exterior difuso de gran alcance que respira en bucle continuo
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                outerColor1.opacity(isTargeted ? 0.98 : (isPulsing ? 0.92 : 0.65)),
-                                outerColor2.opacity(isTargeted ? 0.80 : (isPulsing ? 0.65 : 0.35)),
-                                Color.clear
-                            ],
-                            center: .center,
-                            startRadius: 30,
-                            endRadius: diameter * 0.95
-                        )
-                    )
-                    .frame(width: diameter * 1.70, height: diameter * 1.70)
-                    .blur(radius: isPulsing ? 46 : 34)
-
-                // Núcleo brillante concentrado
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                coreColor1.opacity(isTargeted ? 0.90 : (isPulsing ? 0.82 : 0.50)),
-                                coreColor2.opacity(isTargeted ? 0.65 : (isPulsing ? 0.50 : 0.25)),
-                                Color.clear
-                            ],
-                            center: .center,
-                            startRadius: 10,
-                            endRadius: diameter * 0.55
-                        )
-                    )
-                    .frame(width: diameter * 1.15, height: diameter * 1.15)
-                    .blur(radius: isPulsing ? 24 : 18)
+        Group {
+            if isAnimated {
+                PhaseAnimator([false, true]) { isPulsing in
+                    glowLayers(isPulsing: isPulsing)
+                        .opacity(isTargeted ? 1.0 : (isPulsing ? 0.96 : 0.72))
+                        .scaleEffect(isTargeted ? 1.08 : (isPulsing ? 1.06 : 0.96))
+                } animation: { _ in
+                    .easeInOut(duration: 2.2)
+                }
+            } else {
+                glowLayers(isPulsing: false)
+                    .opacity(0.80)
             }
-            .scaleEffect(isTargeted ? 1.10 : (isPulsing ? 1.08 : 0.96))
-        } animation: { _ in
-            .easeInOut(duration: 2.2)
         }
         .animation(.easeInOut(duration: 0.35), value: accentColor)
         .allowsHitTesting(false)
+    }
+
+    /// Capas con radios de blur estáticos (aceleradas en GPU sin recomputar shaders por fotograma)
+    private func glowLayers(isPulsing: Bool) -> some View {
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            outerColor1.opacity(0.88),
+                            outerColor2.opacity(0.60),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: 30,
+                        endRadius: diameter * 0.95
+                    )
+                )
+                .frame(width: diameter * 1.70, height: diameter * 1.70)
+                .blur(radius: 38)
+
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            coreColor1.opacity(0.80),
+                            coreColor2.opacity(0.45),
+                            Color.clear
+                        ],
+                        center: .center,
+                        startRadius: 10,
+                        endRadius: diameter * 0.55
+                    )
+                )
+                .frame(width: diameter * 1.15, height: diameter * 1.15)
+                .blur(radius: 20)
+        }
+        .drawingGroup()
     }
 
     // MARK: - Paleta Dinámica según Estado

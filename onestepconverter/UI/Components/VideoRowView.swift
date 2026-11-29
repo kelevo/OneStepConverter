@@ -98,11 +98,12 @@ struct VideoRowView: View {
     // MARK: - Orbe de Video con Resplandor Neón de Inicio (Figma)
     private var leftVideoOrb: some View {
         ZStack {
-            // Resplandor neón pulsante continuo (exactamente el mismo del contenedor de flecha de inicio)
+            // Resplandor neón pulsante solo en el video actualmente en conversión (evita saturar WindowServer)
             OrbNeonGlowView(
                 diameter: 44,
                 accentColor: AppTheme.Colors.neonPurple,
-                isTargeted: isActive
+                isTargeted: isActive,
+                isAnimated: isActive
             )
             .opacity(isActive ? 1.0 : (isQueued ? 0.30 : 0.65))
 
