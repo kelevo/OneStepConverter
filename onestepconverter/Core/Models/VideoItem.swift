@@ -26,6 +26,9 @@ nonisolated struct VideoItem: Identifiable, Sendable {
     let durationSeconds: Double
     let videoCodec: String
     let audioCodec: String
+    let width: Int
+    let height: Int
+    var downscale4KTo1080p: Bool
     var status: VideoStatus
     var progress: Double
     var etaSeconds: Double?
@@ -43,6 +46,9 @@ nonisolated struct VideoItem: Identifiable, Sendable {
         durationSeconds: Double,
         videoCodec: String,
         audioCodec: String,
+        width: Int = 0,
+        height: Int = 0,
+        downscale4KTo1080p: Bool = true,
         status: VideoStatus = .ready,
         progress: Double = 0.0,
         etaSeconds: Double? = nil,
@@ -59,6 +65,9 @@ nonisolated struct VideoItem: Identifiable, Sendable {
         self.durationSeconds = durationSeconds
         self.videoCodec = videoCodec
         self.audioCodec = audioCodec
+        self.width = width
+        self.height = height
+        self.downscale4KTo1080p = downscale4KTo1080p
         self.status = status
         self.progress = progress
         self.etaSeconds = etaSeconds
@@ -66,6 +75,20 @@ nonisolated struct VideoItem: Identifiable, Sendable {
         self.estimatedOutputBytes = estimatedOutputBytes
         self.actualOutputBytes = actualOutputBytes
         self.failureLog = failureLog
+    }
+
+    /// Indica si el video tiene resolución 4K o superior (horizontal o vertical)
+    var is4KOrHigher: Bool {
+        max(width, height) >= 3840 || min(width, height) >= 2160
+    }
+
+    /// Etiqueta legible de resolución alta ("8K", "5K", "4K") o nil si es menor a 4K
+    var resolutionLabel: String? {
+        let longest = max(width, height)
+        if longest >= 7680 { return "8K" }
+        if longest >= 5120 { return "5K" }
+        if is4KOrHigher { return "4K" }
+        return nil
     }
 
     /// Ruta absoluta de la carpeta padre del archivo original
@@ -164,6 +187,9 @@ nonisolated struct VideoItem: Identifiable, Sendable {
     ///   de todos los videos sin distinción de tamaño ni aumento de peso.
     func shouldApplyCompression(userOption: Bool) -> Bool {
         guard userOption else { return false }
+        if is4KOrHigher && !downscale4KTo1080p {
+            return false
+        }
         return fileSizeBytes >= VideoItem.compressionThresholdBytes
     }
 }

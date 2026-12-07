@@ -73,6 +73,22 @@ nonisolated enum FileTrashManager {
             }
         }
 
+        // 3b. Salvaguarda universal anti-inflación en modo compresión:
+        // Jamás reemplazar el archivo original por uno más pesado (ni enviarlo a la Papelera)
+        if isCompression && !isAudioOnly && size >= item.fileSizeBytes {
+            try? fileManager.removeItem(at: tempURL)
+            if item.originalExtension.lowercased() == item.targetExtension.lowercased() {
+                return item.sourceURL
+            }
+            let maxAllowedBytes = Int64(Double(item.fileSizeBytes) * 1.05) + 2_000_000
+            if size > maxAllowedBytes {
+                let actualStr = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+                throw FileTrashError.validationFailed(
+                    "La compresión generó un archivo (\(actualStr)) más pesado que el original (\(item.formattedFileSize)). Se conservó el original intacto."
+                )
+            }
+        }
+
         // 4. Inspeccionar integridad técnica mediante ffprobe
         do {
             let metadata = try await VideoInspector.inspect(fileURL: tempURL)

@@ -19,6 +19,8 @@ struct VideoMetadata: Sendable {
     let videoCodec: String
     let audioCodec: String
     let fileSizeBytes: Int64
+    let width: Int
+    let height: Int
 }
 
 nonisolated struct FFprobeStream: Decodable, Sendable {
@@ -26,6 +28,8 @@ nonisolated struct FFprobeStream: Decodable, Sendable {
     let codec_name: String?
     let duration: String?
     let bit_rate: String?
+    let width: Int?
+    let height: Int?
 }
 
 nonisolated struct FFprobeFormat: Decodable, Sendable {
@@ -123,7 +127,9 @@ nonisolated enum VideoInspector {
                 durationSeconds: duration,
                 videoCodec: videoCodec,
                 audioCodec: audioCodec,
-                fileSizeBytes: fileSize
+                fileSizeBytes: fileSize,
+                width: videoStream.width ?? 0,
+                height: videoStream.height ?? 0
             )
         }.value
     }

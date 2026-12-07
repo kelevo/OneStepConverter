@@ -63,6 +63,15 @@ struct DropzoneView: View {
                 bottomControls
                     .zIndex(1)
             }
+            .blur(radius: viewModel.isShowing4KModal ? 10 : 0)
+            .allowsHitTesting(!viewModel.isShowing4KModal)
+            .animation(.easeInOut(duration: 0.25), value: viewModel.isShowing4KModal)
+
+            // MARK: - Modal de Confirmación para Videos 4K+
+            if viewModel.isShowing4KModal {
+                FourKConfirmationModalView(viewModel: viewModel)
+                    .zIndex(20)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -260,7 +269,7 @@ struct DropzoneView: View {
 
                 // Botón derecho "PROCESAR" (ConfirmarCompresionV2.png)
                 Button(action: {
-                    viewModel.startConversion()
+                    viewModel.requestStartConversion()
                 }) {
                     Text("PROCESAR")
                         .font(AppTheme.Typography.buttonFontFallback)
