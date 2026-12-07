@@ -335,6 +335,7 @@ actor VideoProcessor {
         useHardware: Bool
     ) -> [String] {
         let threads = safeThreadCount
+        let x264ThreadParams = "threads=\(threads):lookahead-threads=2"
         var args = ["-y", "-threads", "\(threads)"]
 
         if useHardware {
@@ -360,28 +361,23 @@ actor VideoProcessor {
             ])
 
             if shouldCompress {
-                // Modo equilibrado / alta compresión compatible universal (para videos >= 300MB)
-                if useHardware {
+                // Downscale a 1080p preservando relación de aspecto (horizontal o vertical) para videos 4K+ confirmados
+                if item.is4KOrHigher && item.downscale4KTo1080p {
                     args.append(contentsOf: [
-                        "-c:v", "h264_videotoolbox",
-                        "-q:v", "52",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k",
-                        "-movflags", "+faststart"
-                    ])
-                } else {
-                    args.append(contentsOf: [
-                        "-c:v", "libx264",
-                        "-preset", "fast",
-                        "-crf", "26",
-                        "-x264-params", "threads=\(threads)",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k",
-                        "-movflags", "+faststart"
+                        "-vf", "scale='if(gte(iw,ih),-2,1080)':'if(gte(iw,ih),1080,-2)'"
                     ])
                 }
+                // Modo equilibrado / alta compresión universal (libx264 con calidad psicovisual AQ/MB-tree y CPU acotado al 50%)
+                args.append(contentsOf: [
+                    "-c:v", "libx264",
+                    "-preset", "fast",
+                    "-crf", "26",
+                    "-x264-params", x264ThreadParams,
+                    "-pix_fmt", "yuv420p",
+                    "-c:a", "aac",
+                    "-b:a", "128k",
+                    "-movflags", "+faststart"
+                ])
             } else {
                 // Modo Conversión Pura: CERO AUMENTO DE TAMAÑO
                 let canCopyVideo = isMp4CompatibleVideoCodec(item.videoCodec)
@@ -409,24 +405,16 @@ actor VideoProcessor {
                     ])
                 } else {
                     // Formato fuente obsoleto no compatible con MP4 (ej. MPEG-2 de archivos .ts): transcodificación segura sin inflar peso
-                    var transcodeArgs: [String] = useHardware
-                        ? [
-                            "-c:v", "h264_videotoolbox",
-                            "-pix_fmt", "yuv420p",
-                            "-c:a", "aac",
-                            "-b:a", "128k",
-                            "-movflags", "+faststart"
-                        ]
-                        : [
-                            "-c:v", "libx264",
-                            "-preset", "fast",
-                            "-crf", "26",
-                            "-x264-params", "threads=\(threads)",
-                            "-pix_fmt", "yuv420p",
-                            "-c:a", "aac",
-                            "-b:a", "128k",
-                            "-movflags", "+faststart"
-                        ]
+                    var transcodeArgs: [String] = [
+                        "-c:v", "libx264",
+                        "-preset", "fast",
+                        "-crf", "26",
+                        "-x264-params", x264ThreadParams,
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        "-b:a", "128k",
+                        "-movflags", "+faststart"
+                    ]
                     // Techo de bitrate basado en el archivo original para garantizar que nunca aumente
                     if item.durationSeconds > 0 {
                         let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
@@ -437,11 +425,7 @@ actor VideoProcessor {
                                 "-maxrate", "\(targetBitrateKbps)k",
                                 "-bufsize", "\(targetBitrateKbps * 2)k"
                             ])
-                        } else if useHardware {
-                            transcodeArgs.append(contentsOf: ["-q:v", "55"])
                         }
-                    } else if useHardware {
-                        transcodeArgs.append(contentsOf: ["-q:v", "55"])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }
@@ -458,25 +442,20 @@ actor VideoProcessor {
             ])
 
             if shouldCompress {
-                if useHardware {
+                if item.is4KOrHigher && item.downscale4KTo1080p {
                     args.append(contentsOf: [
-                        "-c:v", "h264_videotoolbox",
-                        "-q:v", "52",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k"
-                    ])
-                } else {
-                    args.append(contentsOf: [
-                        "-c:v", "libx264",
-                        "-preset", "fast",
-                        "-crf", "26",
-                        "-x264-params", "threads=\(threads)",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "aac",
-                        "-b:a", "128k"
+                        "-vf", "scale='if(gte(iw,ih),-2,1080)':'if(gte(iw,ih),1080,-2)'"
                     ])
                 }
+                args.append(contentsOf: [
+                    "-c:v", "libx264",
+                    "-preset", "fast",
+                    "-crf", "26",
+                    "-x264-params", x264ThreadParams,
+                    "-pix_fmt", "yuv420p",
+                    "-c:a", "aac",
+                    "-b:a", "128k"
+                ])
             } else {
                 // Modo Conversión a MOV sin compresión: remux instantáneo para fuentes compatibles
                 let canCopyVideo = isMovCompatibleVideoCodec(item.videoCodec)
@@ -492,22 +471,15 @@ actor VideoProcessor {
                         "-b:a", "128k"
                     ])
                 } else {
-                    var transcodeArgs: [String] = useHardware
-                        ? [
-                            "-c:v", "h264_videotoolbox",
-                            "-pix_fmt", "yuv420p",
-                            "-c:a", "aac",
-                            "-b:a", "128k"
-                        ]
-                        : [
-                            "-c:v", "libx264",
-                            "-preset", "fast",
-                            "-crf", "26",
-                            "-x264-params", "threads=\(threads)",
-                            "-pix_fmt", "yuv420p",
-                            "-c:a", "aac",
-                            "-b:a", "128k"
-                        ]
+                    var transcodeArgs: [String] = [
+                        "-c:v", "libx264",
+                        "-preset", "fast",
+                        "-crf", "26",
+                        "-x264-params", x264ThreadParams,
+                        "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        "-b:a", "128k"
+                    ]
                     if item.durationSeconds > 0 {
                         let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
                         if originalBitrateKbps > 100 {
@@ -517,11 +489,7 @@ actor VideoProcessor {
                                 "-maxrate", "\(targetBitrateKbps)k",
                                 "-bufsize", "\(targetBitrateKbps * 2)k"
                             ])
-                        } else if useHardware {
-                            transcodeArgs.append(contentsOf: ["-q:v", "55"])
                         }
-                    } else if useHardware {
-                        transcodeArgs.append(contentsOf: ["-q:v", "55"])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }

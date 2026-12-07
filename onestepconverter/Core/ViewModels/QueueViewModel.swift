@@ -69,6 +69,9 @@ final class QueueViewModel {
     /// Métricas del último lote procesado (para exhibir en DropzoneView)
     var lastBatchMetrics: LastBatchMetrics? = nil
 
+    /// Controla la visibilidad del modal de confirmación para videos 4K+
+    var isShowing4KModal: Bool = false
+
     /// Límite estricto de videos por lote
     let maxBatchLimit: Int = 40
 
@@ -279,6 +282,70 @@ final class QueueViewModel {
         }
     }
 
+    /// Videos 4K+ agrupados por carpeta padre preservando el orden de aparición e índices globales
+    var grouped4KItems: [VideoFolderGroup] {
+        var folderOrder: [String] = []
+        var folderNames: [String: String] = [:]
+        var entriesByFolder: [String: [VideoFolderEntry]] = [:]
+
+        for (idx, item) in items.enumerated() where item.is4KOrHigher {
+            let path = item.sourceFolderPath
+            if entriesByFolder[path] == nil {
+                folderOrder.append(path)
+                folderNames[path] = item.sourceFolderName
+                entriesByFolder[path] = []
+            }
+            entriesByFolder[path]?.append(VideoFolderEntry(globalIndex: idx + 1, item: item))
+        }
+
+        return folderOrder.enumerated().map { groupOffset, path in
+            VideoFolderGroup(
+                id: path,
+                folderName: folderNames[path] ?? "Carpeta",
+                folderIndex: groupOffset + 1,
+                entries: entriesByFolder[path] ?? []
+            )
+        }
+    }
+
+    /// Evalúa si debe mostrarse el modal de confirmación 4K+ antes de iniciar la conversión
+    func requestStartConversion() {
+        guard !items.isEmpty else { return }
+
+        let has4KToConfirm = options.shouldCompress
+            && options.outputFormat != .mp3
+            && items.contains(where: { $0.is4KOrHigher })
+
+        if has4KToConfirm {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                isShowing4KModal = true
+            }
+        } else {
+            startConversion()
+        }
+    }
+
+    /// Actualiza la preferencia individual de compresión 4K -> 1080p para un video
+    func setDownscale4K(id: UUID, enabled: Bool) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].downscale4KTo1080p = enabled
+    }
+
+    /// Cierra el modal 4K+ sin iniciar el procesamiento
+    func cancel4KModal() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isShowing4KModal = false
+        }
+    }
+
+    /// Confirma la selección del modal 4K+ e inicia el procesamiento del lote
+    func confirm4KModalAndStart() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isShowing4KModal = false
+        }
+        startConversion()
+    }
+
     /// Dispara el selector nativo de macOS para elegir múltiples carpetas o videos
     func openFolderPicker() {
         guard uiState != .importing else { return }
@@ -382,6 +449,22 @@ final class QueueViewModel {
             items[nextIndex].status = .converting
 
             do {
+                // Si el video es 4K+, el usuario eligió NO bajarlo a 1080p y ya está en el formato destino,
+                // conservar el original intacto sin recomprimir ni inflar peso
+                if item.is4KOrHigher
+                    && options.shouldCompress
+                    && options.outputFormat != .mp3
+                    && !item.downscale4KTo1080p
+                    && item.originalExtension.lowercased() == options.outputFormat.fileExtension.lowercased() {
+                    if let idx = items.firstIndex(where: { $0.id == itemId }) {
+                        items[idx].actualOutputBytes = item.fileSizeBytes
+                        items[idx].progress = 1.0
+                        items[idx].etaSeconds = 0.0
+                        items[idx].status = .completed
+                    }
+                    continue
+                }
+
                 // 1. Ejecutar FFmpeg con streaming de progreso
                 let tempURL = try await processor.process(
                     item: item,
@@ -581,6 +664,8 @@ final class QueueViewModel {
                             durationSeconds: metadata.durationSeconds,
                             videoCodec: metadata.videoCodec,
                             audioCodec: metadata.audioCodec,
+                            width: metadata.width,
+                            height: metadata.height,
                             status: .ready
                         )
                     } catch {
