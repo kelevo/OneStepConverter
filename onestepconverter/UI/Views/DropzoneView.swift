@@ -13,6 +13,7 @@ struct DropzoneView: View {
     @Bindable var viewModel: QueueViewModel
 
     @State private var isPrimaryButtonHovered: Bool = false
+    @State private var isAddMoreButtonHovered: Bool = false
     @State private var isCancelButtonHovered: Bool = false
     @State private var isDropTargeted: Bool = false
 
@@ -92,10 +93,12 @@ struct DropzoneView: View {
     private var currentTitleText: String {
         switch viewModel.uiState {
         case .limitExceeded:
-            return "MÁXIMO 40 VIDEOS"
+            return "ARRASTRA TUS VÍDEOS O CARPETAS AQUÍ"
         case .importing:
             return "AGREGANDO VIDEOS"
-        case .idle, .draggingOver, .readyToConvert:
+        case .readyToConvert:
+            return "PUEDES ARRASTRAR MÁS VIDEOS"
+        case .idle, .draggingOver:
             return "ARRASTRA TUS VÍDEOS O CARPETAS AQUÍ"
         }
     }
@@ -227,9 +230,9 @@ struct DropzoneView: View {
     @ViewBuilder
     private var bottomControls: some View {
         if viewModel.uiState == .readyToConvert {
-            // Estado Confirmar Lote (ConfirmarCompresion_2.png): Dos cápsulas (CANCELAR + COMPRIMIR Y CONVERTIR)
-            HStack(spacing: 16) {
-                // Botón izquierdo "CANCELAR" (Cápsula roja #850002 con sombra Figma: #FF0004 25%, Blur 60, Y 10, X 0)
+            // Estado Confirmar Lote (ConfirmarCompresionV3.png): Tres cápsulas (CANCELAR + SELECCIONAR CARPETA(S) O VÍDEOS + PROCESAR)
+            HStack(spacing: 12) {
+                // Botón izquierdo "CANCELAR"
                 Button(action: {
                     viewModel.cancelBatch()
                 }) {
@@ -237,10 +240,7 @@ struct DropzoneView: View {
                         .font(AppTheme.Typography.buttonFontFallback)
                         .tracking(AppTheme.Typography.buttonTracking)
                         .foregroundStyle(AppTheme.Colors.textPrimary)
-                        .frame(
-                            width: AppTheme.Dimensions.confirmCancelButtonWidth,
-                            height: AppTheme.Dimensions.buttonHeight
-                        )
+                        .frame(width: 130, height: AppTheme.Dimensions.buttonHeight)
                         .background(
                             isCancelButtonHovered
                                 ? AppTheme.Colors.cancelDarkRedHover
@@ -267,7 +267,47 @@ struct DropzoneView: View {
                     }
                 }
 
-                // Botón derecho "PROCESAR" (ConfirmarCompresionV2.png)
+                // Botón central "SELECCIONAR CARPETA(S) O VÍDEOS" para seguir sumando antes de procesar
+                Button(action: {
+                    viewModel.openFolderPicker()
+                }) {
+                    Text("SELECCIONAR CARPETA(S) O VÍDEOS")
+                        .font(AppTheme.Typography.buttonFontFallback)
+                        .tracking(AppTheme.Typography.buttonTracking)
+                        .foregroundStyle(AppTheme.Colors.textPrimary)
+                        .frame(width: 300, height: AppTheme.Dimensions.buttonHeight)
+                        .background(
+                            isAddMoreButtonHovered
+                                ? AppTheme.Colors.buttonBackground.opacity(0.95)
+                                : AppTheme.Colors.buttonBackground
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius)
+                                .stroke(
+                                    isAddMoreButtonHovered
+                                        ? Color.white.opacity(0.35)
+                                        : AppTheme.Colors.glowBorder,
+                                    lineWidth: 1
+                                )
+                        )
+                        .shadow(
+                            color: isAddMoreButtonHovered
+                                ? AppTheme.Colors.neonPurple.opacity(0.40)
+                                : Color.clear,
+                            radius: 12
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                .scaleEffect(isAddMoreButtonHovered ? 1.02 : 1.0)
+                .onHover { hovering in
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        isAddMoreButtonHovered = hovering
+                    }
+                }
+
+                // Botón derecho "PROCESAR"
                 Button(action: {
                     viewModel.requestStartConversion()
                 }) {
@@ -275,10 +315,7 @@ struct DropzoneView: View {
                         .font(AppTheme.Typography.buttonFontFallback)
                         .tracking(AppTheme.Typography.buttonTracking)
                         .foregroundStyle(AppTheme.Colors.textPrimary)
-                        .frame(
-                            width: AppTheme.Dimensions.confirmConvertButtonWidth,
-                            height: AppTheme.Dimensions.buttonHeight
-                        )
+                        .frame(width: 130, height: AppTheme.Dimensions.buttonHeight)
                         .background(
                             isPrimaryButtonHovered
                                 ? AppTheme.Colors.buttonBackground.opacity(0.95)

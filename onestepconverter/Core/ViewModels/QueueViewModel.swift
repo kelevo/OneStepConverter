@@ -72,15 +72,21 @@ final class QueueViewModel {
     /// Controla la visibilidad del modal de confirmación para videos 4K+
     var isShowing4KModal: Bool = false
 
-    /// Límite estricto de videos por lote
-    let maxBatchLimit: Int = 40
+    /// Indica si la cola fue restaurada desde "Continuar después" y espera reanudación
+    var isSessionPaused: Bool = false
 
     // MARK: - Propiedades Privadas del Motor
     private let processor = VideoProcessor()
     private var conversionTask: Task<Void, Never>?
     private var currentProcessingId: UUID?
+    private var isPausingForLater: Bool = false
+    private var isCancellingAll: Bool = false
     private var limitExceededTimerTask: Task<Void, Never>?
     private var stateBeforeExceeded: DropzoneUIState = .idle
+
+    init() {
+        restoreSavedSessionIfNeeded()
+    }
 
     /// Extensiones de video compatibles para ingesta (.ts incluido)
     private let supportedExtensions: Set<String> = [
@@ -99,23 +105,41 @@ final class QueueViewModel {
         items.filter { $0.status == .completed }.count
     }
 
+    /// Cantidad de videos cancelados en el lote actual
+    var cancelledCount: Int {
+        items.filter { $0.status == .cancelled }.count
+    }
+
+    /// Total de videos activos del lote (excluyendo cancelados)
+    var activeTotalCount: Int {
+        items.filter { $0.status != .cancelled }.count
+    }
+
+    /// Subtítulo formateado para videos cancelados (ej. "1 video cancelado", "4 videos cancelados")
+    var formattedCancelledCount: String? {
+        let count = cancelledCount
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 video cancelado" : "\(count) videos cancelados"
+    }
+
     /// Cantidad de videos que finalizaron (completados, cancelados o fallidos)
     var processedCount: Int {
         items.filter { $0.status == .completed || $0.status == .cancelled || isFailed($0.status) }.count
     }
 
-    /// Progreso general del lote (0.0 a 1.0)
+    /// Progreso general del lote (0.0 a 1.0) excluyendo los videos cancelados
     var globalProgress: Double {
-        guard !items.isEmpty else { return 0.0 }
-        let total = items.reduce(0.0) { sum, item in
+        let activeItems = items.filter { $0.status != .cancelled }
+        guard !activeItems.isEmpty else { return 0.0 }
+        let total = activeItems.reduce(0.0) { sum, item in
             switch item.status {
             case .completed: return sum + 1.0
             case .converting: return sum + item.progress
-            case .cancelled, .failed: return sum + 1.0
+            case .failed: return sum + 1.0
             default: return sum + 0.0
             }
         }
-        return min(1.0, max(0.0, total / Double(items.count)))
+        return min(1.0, max(0.0, total / Double(activeItems.count)))
     }
 
     /// Tiempo total restante estimado formateado en horas y minutos naturales
@@ -222,16 +246,9 @@ final class QueueViewModel {
         // Si había un resumen de lote previo, limpiarlo de inmediato
         lastBatchMetrics = nil
 
-        // Recolectar archivos candidatos recursivamente
+        // Recolectar archivos candidatos recursivamente (sin límite máximo de videos)
         let candidateURLs = collectVideoFiles(from: urls)
         guard !candidateURLs.isEmpty else { return }
-
-        // Validar límite estricto de 40 videos:
-        // Si el total acumulado superaría el límite, rechazar TODO el lote entrante
-        if items.count + candidateURLs.count > maxBatchLimit {
-            triggerLimitExceeded()
-            return
-        }
 
         // Cancelar timer de error si estaba activo
         cancelLimitExceededTimer()
@@ -354,7 +371,7 @@ final class QueueViewModel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Selecciona una o más carpetas o videos (máximo 40 videos por lote)."
+        panel.message = "Selecciona una o más carpetas o videos."
         panel.prompt = "Seleccionar"
 
         var allowedTypes: [UTType] = [
@@ -416,6 +433,10 @@ final class QueueViewModel {
     /// Inicia el procesamiento secuencial del lote
     func startConversion() {
         guard !items.isEmpty else { return }
+
+        isPausingForLater = false
+        isCancellingAll = false
+        isSessionPaused = false
 
         // Actualizar extensión de salida en cada item según las opciones seleccionadas
         for i in items.indices {
@@ -520,6 +541,14 @@ final class QueueViewModel {
 
         currentProcessingId = nil
 
+        // Si el usuario eligió "Continuar después" o "Cancelar todo", esos flujos ya gestionan el cierre/transición
+        if isPausingForLater || isCancellingAll {
+            return
+        }
+
+        // Lote completado normalmente: limpiar cualquier sesión guardada previamente
+        SessionPersistenceManager.clear()
+
         // Guardar métricas del lote finalizado para la pantalla Dropzone unificada
         let saved = self.totalSavedBytes
         let count = self.completedVideosCount
@@ -558,19 +587,140 @@ final class QueueViewModel {
         self.items.removeAll()
     }
 
-    /// Cancela un ítem individual de la cola
+    /// Cancela un ítem individual de la cola (detiene inmediatamente ffmpeg si está en proceso)
     func cancelItem(id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
 
         if items[index].status == .converting {
-            // Cancelar el proceso en ejecución activa
+            items[index].status = .cancelled
+            items[index].progress = 0.0
+            items[index].etaSeconds = nil
             Task {
                 await processor.cancel()
             }
-            items[index].status = .cancelled
         } else if items[index].status == .queued || items[index].status == .ready {
             items[index].status = .cancelled
+            items[index].progress = 0.0
+            items[index].etaSeconds = nil
         }
+    }
+
+    /// Cancela todo el lote en curso, detiene ffmpeg y vuelve a la Dropzone preservando métricas de los ya completados
+    func cancelAll() {
+        isCancellingAll = true
+        isSessionPaused = false
+        conversionTask?.cancel()
+        conversionTask = nil
+        currentProcessingId = nil
+        SessionPersistenceManager.clear()
+
+        // Marcar todos los videos pendientes o en conversión como cancelados
+        for idx in items.indices {
+            if items[idx].status == .converting || items[idx].status == .queued || items[idx].status == .ready {
+                items[idx].status = .cancelled
+                items[idx].progress = 0.0
+                items[idx].etaSeconds = nil
+            }
+        }
+
+        // Preservar métricas si ya se habían completado videos antes de cancelar todo
+        let count = self.completedVideosCount
+        if count > 0 {
+            self.lastBatchMetrics = LastBatchMetrics(
+                completedVideosCount: count,
+                totalOriginalBytes: self.totalOriginalBytes,
+                totalFinalBytes: self.totalFinalBytes,
+                totalSavedBytes: self.totalSavedBytes,
+                formattedTotalSaved: self.formattedTotalSaved,
+                formattedTotalOriginal: self.formattedTotalOriginal,
+                formattedTotalFinal: self.formattedTotalFinal,
+                hasStorageSavings: self.hasStorageSavings
+            )
+        }
+
+        Task {
+            await processor.cancel()
+            await MainActor.run {
+                self.uiState = .idle
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    self.screenState = .dropzone
+                }
+                self.items.removeAll()
+                self.isCancellingAll = false
+            }
+        }
+    }
+
+    /// Detiene el video en curso, guarda el progreso (completados + pendientes) y cierra la aplicación
+    func continueLaterAndQuit() {
+        isPausingForLater = true
+        conversionTask?.cancel()
+        conversionTask = nil
+        currentProcessingId = nil
+
+        // Revertir cualquier video en proceso activo a .queued para reanudarlo limpio después
+        for idx in items.indices {
+            if items[idx].status == .converting {
+                items[idx].status = .queued
+                items[idx].progress = 0.0
+                items[idx].etaSeconds = nil
+            }
+        }
+
+        let snapshotItems = self.items
+        let snapshotOptions = self.options
+
+        Task {
+            await processor.cancel()
+            SessionPersistenceManager.save(items: snapshotItems, options: snapshotOptions)
+            await MainActor.run {
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+
+    /// Reanuda una sesión restaurada desde "Continuar después"
+    func resumeSavedSession() {
+        guard isSessionPaused else { return }
+        isSessionPaused = false
+        isPausingForLater = false
+        isCancellingAll = false
+
+        conversionTask?.cancel()
+        conversionTask = Task {
+            await self.processQueue()
+        }
+    }
+
+    /// Restaura automáticamente una sesión guardada al iniciar la aplicación si aún hay videos pendientes válidos
+    private func restoreSavedSessionIfNeeded() {
+        guard let session = SessionPersistenceManager.load() else { return }
+        let fileManager = FileManager.default
+
+        var restoredItems: [VideoItem] = []
+        for persisted in session.items {
+            let item = persisted.toVideoItem()
+            // Para videos pendientes, validar que el archivo siga existiendo en disco
+            if item.status == .queued || item.status == .ready {
+                if fileManager.fileExists(atPath: item.sourceURL.path) {
+                    restoredItems.append(item)
+                }
+            } else {
+                // Conservar completados, cancelados o fallidos para mostrar el contexto exacto
+                restoredItems.append(item)
+            }
+        }
+
+        let hasPending = restoredItems.contains(where: { $0.status == .queued || $0.status == .ready })
+        guard hasPending else {
+            SessionPersistenceManager.clear()
+            return
+        }
+
+        self.options = session.options.toConversionOptions()
+        self.items = restoredItems
+        self.isSessionPaused = true
+        self.screenState = .converting
     }
 
     /// Elimina un ítem de la lista (para videos completados o descartados)

@@ -11,6 +11,9 @@ import SwiftUI
 struct ConvertingView: View {
     @Bindable var viewModel: QueueViewModel
 
+    @State private var isCancelAllHovered: Bool = false
+    @State private var isSecondaryActionHovered: Bool = false
+
     var body: some View {
         ZStack {
             // Fondo espacial profundo
@@ -72,9 +75,9 @@ struct ConvertingView: View {
 
                 Spacer(minLength: 12)
 
-                // Footer de Progreso Global más elevado respecto al borde inferior
+                // Footer de Progreso Global (ConvirtiendoV3.png)
                 globalProgressFooter
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 22)
             }
         }
         .onChange(of: viewModel.items.isEmpty) { _, isEmpty in
@@ -112,18 +115,136 @@ struct ConvertingView: View {
         .opacity(group.isAllQueued ? 0.45 : 1.0)
     }
 
-    // MARK: - Footer de Progreso Global (Convirtiendo_2.png)
+    // MARK: - Footer de Progreso Global (ConvirtiendoV3.png)
     private var globalProgressFooter: some View {
         VStack(spacing: 6) {
-            // Conteo global "X de Y videos"
-            Text("\(viewModel.completedCount) de \(viewModel.items.count) videos")
+            // Conteo global excluyendo cancelados: "2 de 10 videos completados"
+            Text("\(viewModel.completedCount) de \(viewModel.activeTotalCount) videos completados")
                 .font(Font.custom("Inter-Regular_Bold", size: 18))
                 .foregroundStyle(Color.white)
 
-            // Tiempo restante total estimado
-            Text(viewModel.formattedTotalRemainingTime)
+            // Subtítulo rojo cuando existen videos cancelados ("1 video cancelado", "4 videos cancelados")
+            if let cancelledText = viewModel.formattedCancelledCount {
+                Text(cancelledText)
+                    .font(Font.custom("Inter-Regular_SemiBold", size: 13))
+                    .foregroundStyle(AppTheme.Colors.errorRed)
+            }
+
+            // Tiempo restante total estimado o indicador de sesión pausada
+            Text(viewModel.isSessionPaused ? "Sesión pausada" : viewModel.formattedTotalRemainingTime)
                 .font(Font.custom("Inter-Regular", size: 13))
                 .foregroundStyle(AppTheme.Colors.textSecondary)
+
+            // Botonera de control de lote: CANCELAR TODO + CONTINUAR DESPUÉS / REANUDAR
+            HStack(spacing: 14) {
+                Button(action: {
+                    viewModel.cancelAll()
+                }) {
+                    Text("CANCELAR TODO")
+                        .font(AppTheme.Typography.buttonFontFallback)
+                        .tracking(1.2)
+                        .foregroundStyle(AppTheme.Colors.textPrimary)
+                        .frame(width: 170, height: 38)
+                        .background(
+                            isCancelAllHovered
+                                ? AppTheme.Colors.cancelDarkRedHover
+                                : AppTheme.Colors.cancelDarkRed
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius)
+                                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                        )
+                        .shadow(
+                            color: AppTheme.Colors.cancelDarkRedGlow,
+                            radius: isCancelAllHovered ? 24 : 18,
+                            x: 0,
+                            y: 8
+                        )
+                }
+                .buttonStyle(.plain)
+                .contentShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                .scaleEffect(isCancelAllHovered ? 1.02 : 1.0)
+                .onHover { hovering in
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isCancelAllHovered = hovering
+                    }
+                }
+
+                if viewModel.isSessionPaused {
+                    Button(action: {
+                        viewModel.resumeSavedSession()
+                    }) {
+                        Text("REANUDAR")
+                            .font(AppTheme.Typography.buttonFontFallback)
+                            .tracking(1.2)
+                            .foregroundStyle(AppTheme.Colors.textPrimary)
+                            .frame(width: 185, height: 38)
+                            .background(
+                                isSecondaryActionHovered
+                                    ? AppTheme.Colors.neonPurpleLight
+                                    : AppTheme.Colors.neonPurple
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius)
+                                    .stroke(Color.white.opacity(0.25), lineWidth: 1)
+                            )
+                            .shadow(
+                                color: AppTheme.Colors.neonPurple.opacity(0.45),
+                                radius: 14
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                    .scaleEffect(isSecondaryActionHovered ? 1.02 : 1.0)
+                    .onHover { hovering in
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSecondaryActionHovered = hovering
+                        }
+                    }
+                } else {
+                    Button(action: {
+                        viewModel.continueLaterAndQuit()
+                    }) {
+                        Text("CONTINUAR DESPUÉS")
+                            .font(AppTheme.Typography.buttonFontFallback)
+                            .tracking(1.2)
+                            .foregroundStyle(AppTheme.Colors.textPrimary)
+                            .frame(width: 205, height: 38)
+                            .background(
+                                isSecondaryActionHovered
+                                    ? AppTheme.Colors.buttonBackground.opacity(0.95)
+                                    : AppTheme.Colors.buttonBackground
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius)
+                                    .stroke(
+                                        isSecondaryActionHovered
+                                            ? Color.white.opacity(0.35)
+                                            : AppTheme.Colors.glowBorder,
+                                        lineWidth: 1
+                                    )
+                            )
+                            .shadow(
+                                color: isSecondaryActionHovered
+                                    ? AppTheme.Colors.neonPurple.opacity(0.40)
+                                    : Color.clear,
+                                radius: 12
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(RoundedRectangle(cornerRadius: AppTheme.Dimensions.capsuleCornerRadius))
+                    .scaleEffect(isSecondaryActionHovered ? 1.02 : 1.0)
+                    .onHover { hovering in
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isSecondaryActionHovered = hovering
+                        }
+                    }
+                }
+            }
+            .padding(.top, 6)
 
             // Barra de progreso global (6 pt de alto)
             NeonProgressBar(
@@ -131,10 +252,10 @@ struct ConvertingView: View {
                 height: AppTheme.Dimensions.globalProgressBarHeight
             )
             .padding(.horizontal, 48)
-            .padding(.top, 6)
+            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 10)
+        .padding(.top, 8)
     }
 
     // MARK: - Luces Ambientales
