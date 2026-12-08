@@ -324,7 +324,7 @@ struct VideoRowView: View {
                 .foregroundStyle(AppTheme.Colors.textSecondary)
             }
 
-            Text(item.fileName)
+            Text(displayTitle)
                 .font(Font.custom("Inter-Regular_SemiBold", size: 12))
                 .foregroundStyle(AppTheme.Colors.textSecondary)
                 .lineLimit(1)

@@ -63,10 +63,14 @@ nonisolated enum FileTrashManager {
             let marginBytes: Int64 = isMpegTs ? 5_000_000 : 2_000_000
             let maxAllowedBytes = Int64(Double(item.fileSizeBytes) * marginMultiplier) + marginBytes
             if size > maxAllowedBytes {
+                try? fileManager.removeItem(at: tempURL)
+                // Si el archivo ya está en el formato destino (ej. MP4 AV1/VP9 < 300MB), conservar el original intacto sin marcar error
+                if item.originalExtension.lowercased() == item.targetExtension.lowercased() {
+                    return item.sourceURL
+                }
                 let actualStr = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
                 let originalStr = item.formattedFileSize
                 let maxStr = ByteCountFormatter.string(fromByteCount: maxAllowedBytes, countStyle: .file)
-                try? fileManager.removeItem(at: tempURL)
                 throw FileTrashError.validationFailed(
                     "El archivo convertido (\(actualStr)) superó el límite permitido de \(maxStr) (Original: \(originalStr)). Operación cancelada por seguridad."
                 )

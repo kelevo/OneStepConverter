@@ -419,7 +419,7 @@ actor VideoProcessor {
                         "-movflags", "+faststart"
                     ])
                 } else {
-                    // Formato fuente obsoleto no compatible con MP4 (ej. MPEG-2 de archivos .ts): transcodificación segura sin inflar peso
+                    // Formato fuente no compatible con copia directa (ej. AV1, VP9, MPEG-2): transcodificación segura sin inflar peso
                     var transcodeArgs: [String] = [
                         "-c:v", "libx264",
                         "-preset", "fast",
@@ -430,17 +430,15 @@ actor VideoProcessor {
                         "-b:a", "128k",
                         "-movflags", "+faststart"
                     ]
-                    // Techo de bitrate basado en el archivo original para garantizar que nunca aumente
+                    // Techo estricto de bitrate de video (descontando audio 128k) para garantizar que el archivo no aumente de peso
                     if item.durationSeconds > 0 {
-                        let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
-                        if originalBitrateKbps > 100 {
-                            let targetBitrateKbps = max(100, Int(Double(originalBitrateKbps) * 0.88))
-                            transcodeArgs.append(contentsOf: [
-                                "-b:v", "\(targetBitrateKbps)k",
-                                "-maxrate", "\(targetBitrateKbps)k",
-                                "-bufsize", "\(targetBitrateKbps * 2)k"
-                            ])
-                        }
+                        let originalTotalKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
+                        let availableVideoKbps = max(100, originalTotalKbps - 128)
+                        let maxVideoKbps = max(100, Int(Double(availableVideoKbps) * 0.88))
+                        transcodeArgs.append(contentsOf: [
+                            "-maxrate", "\(maxVideoKbps)k",
+                            "-bufsize", "\(maxVideoKbps * 2)k"
+                        ])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }
@@ -496,15 +494,13 @@ actor VideoProcessor {
                         "-b:a", "128k"
                     ]
                     if item.durationSeconds > 0 {
-                        let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
-                        if originalBitrateKbps > 100 {
-                            let targetBitrateKbps = max(100, Int(Double(originalBitrateKbps) * 0.88))
-                            transcodeArgs.append(contentsOf: [
-                                "-b:v", "\(targetBitrateKbps)k",
-                                "-maxrate", "\(targetBitrateKbps)k",
-                                "-bufsize", "\(targetBitrateKbps * 2)k"
-                            ])
-                        }
+                        let originalTotalKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
+                        let availableVideoKbps = max(100, originalTotalKbps - 128)
+                        let maxVideoKbps = max(100, Int(Double(availableVideoKbps) * 0.88))
+                        transcodeArgs.append(contentsOf: [
+                            "-maxrate", "\(maxVideoKbps)k",
+                            "-bufsize", "\(maxVideoKbps * 2)k"
+                        ])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }
