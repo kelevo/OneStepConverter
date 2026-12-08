@@ -72,6 +72,9 @@ final class QueueViewModel {
     /// Controla la visibilidad del modal de confirmación para videos 4K+
     var isShowing4KModal: Bool = false
 
+    /// Controla la visibilidad del modal de confirmación para videos ya presentes en la Papelera
+    var isShowingTrashModal: Bool = false
+
     /// Indica si la cola fue restaurada desde "Continuar después" y espera reanudación
     var isSessionPaused: Bool = false
 
@@ -262,6 +265,9 @@ final class QueueViewModel {
         // Agregar los videos válidos a la lista (sin filtrar duplicados según especificación)
         items.append(contentsOf: inspectedItems)
 
+        // Validar al agregar qué videos ya existen por nombre en la Papelera
+        refreshTrashDetection()
+
         // Actualizar estado final de la vista
         if !items.isEmpty {
             uiState = .readyToConvert
@@ -325,10 +331,92 @@ final class QueueViewModel {
         }
     }
 
-    /// Evalúa si debe mostrarse el modal de confirmación 4K+ antes de iniciar la conversión
+    /// Videos detectados en Papelera agrupados por carpeta padre preservando el orden de aparición e índices globales
+    var groupedTrashItems: [VideoFolderGroup] {
+        var folderOrder: [String] = []
+        var folderNames: [String: String] = [:]
+        var entriesByFolder: [String: [VideoFolderEntry]] = [:]
+
+        for (idx, item) in items.enumerated() where item.isAlreadyInTrash {
+            let path = item.sourceFolderPath
+            if entriesByFolder[path] == nil {
+                folderOrder.append(path)
+                folderNames[path] = item.sourceFolderName
+                entriesByFolder[path] = []
+            }
+            entriesByFolder[path]?.append(VideoFolderEntry(globalIndex: idx + 1, item: item))
+        }
+
+        return folderOrder.enumerated().map { groupOffset, path in
+            VideoFolderGroup(
+                id: path,
+                folderName: folderNames[path] ?? "Carpeta",
+                folderIndex: groupOffset + 1,
+                entries: entriesByFolder[path] ?? []
+            )
+        }
+    }
+
+    /// Actualiza la marca `isAlreadyInTrash` en todos los videos de la cola comparando por nombre con la Papelera
+    func refreshTrashDetection() {
+        let urls = items.map { $0.sourceURL }
+        let trashBaseNames = TrashInspector.collectTrashBaseNames(for: urls)
+        for idx in items.indices {
+            let inTrash = TrashInspector.isVideoInTrash(fileName: items[idx].fileName, trashBaseNames: trashBaseNames)
+            items[idx].isAlreadyInTrash = inTrash
+        }
+    }
+
+    /// Evalúa validaciones previas (Papelera -> 4K+) antes de iniciar la conversión
     func requestStartConversion() {
         guard !items.isEmpty else { return }
 
+        // 1. Revalidar la Papelera justo al pulsar PROCESAR
+        refreshTrashDetection()
+
+        if items.contains(where: { $0.isAlreadyInTrash }) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                isShowingTrashModal = true
+            }
+            return
+        }
+
+        // 2. Continuar con validación de videos 4K+ o iniciar procesamiento
+        proceedTo4KOrStart()
+    }
+
+    /// Actualiza la preferencia individual de reprocesamiento para un video ya existente en la Papelera
+    func setReprocessIfInTrash(id: UUID, enabled: Bool) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].shouldReprocessIfInTrash = enabled
+    }
+
+    /// Cierra el modal de videos en Papelera sin iniciar el procesamiento
+    func cancelTrashModal() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isShowingTrashModal = false
+        }
+    }
+
+    /// Aplica la selección del modal de Papelera (omite los no marcados) y continúa hacia 4K+ o procesamiento
+    func confirmTrashModalAndContinue() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isShowingTrashModal = false
+        }
+
+        // Omitir de la cola los videos que ya están en Papelera y el usuario decidió NO reprocesar
+        items.removeAll { $0.isAlreadyInTrash && !$0.shouldReprocessIfInTrash }
+
+        guard !items.isEmpty else {
+            uiState = .idle
+            return
+        }
+
+        proceedTo4KOrStart()
+    }
+
+    /// Evalúa si debe mostrarse el modal de confirmación 4K+ o iniciar la conversión directamente
+    private func proceedTo4KOrStart() {
         let has4KToConfirm = options.shouldCompress
             && options.outputFormat != .mp3
             && items.contains(where: { $0.is4KOrHigher })
@@ -446,6 +534,9 @@ final class QueueViewModel {
             items[i].etaSeconds = nil
         }
 
+        // Guardar checkpoint inmediato en disco para resiliencia ante cierre forzado o "Continuar después"
+        saveSessionCheckpoint()
+
         withAnimation(.easeInOut(duration: 0.35)) {
             screenState = .converting
         }
@@ -537,6 +628,11 @@ final class QueueViewModel {
                     }
                 }
             }
+
+            // Persistir progreso tras cada video para sobrevivir a cierres inesperados o forzados
+            if !isPausingForLater && !isCancellingAll {
+                saveSessionCheckpoint()
+            }
         }
 
         currentProcessingId = nil
@@ -587,6 +683,12 @@ final class QueueViewModel {
         self.items.removeAll()
     }
 
+    /// Persiste un snapshot actualizado del lote en curso (memoria corta en JSON)
+    private func saveSessionCheckpoint() {
+        guard !items.isEmpty else { return }
+        SessionPersistenceManager.save(items: items, options: options)
+    }
+
     /// Cancela un ítem individual de la cola (detiene inmediatamente ffmpeg si está en proceso)
     func cancelItem(id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
@@ -595,6 +697,7 @@ final class QueueViewModel {
             items[index].status = .cancelled
             items[index].progress = 0.0
             items[index].etaSeconds = nil
+            saveSessionCheckpoint()
             Task {
                 await processor.cancel()
             }
@@ -602,6 +705,7 @@ final class QueueViewModel {
             items[index].status = .cancelled
             items[index].progress = 0.0
             items[index].etaSeconds = nil
+            saveSessionCheckpoint()
         }
     }
 
@@ -651,7 +755,7 @@ final class QueueViewModel {
         }
     }
 
-    /// Detiene el video en curso, guarda el progreso (completados + pendientes) y cierra la aplicación
+    /// Detiene el video en curso, guarda el progreso inmediatamente en JSON y cierra la aplicación
     func continueLaterAndQuit() {
         isPausingForLater = true
         conversionTask?.cancel()
@@ -667,12 +771,11 @@ final class QueueViewModel {
             }
         }
 
-        let snapshotItems = self.items
-        let snapshotOptions = self.options
+        // Guardar sincrónicamente ANTES de cancelar/cerrar para garantizar persistencia incluso ante cierre forzado
+        SessionPersistenceManager.save(items: self.items, options: self.options)
 
         Task {
             await processor.cancel()
-            SessionPersistenceManager.save(items: snapshotItems, options: snapshotOptions)
             await MainActor.run {
                 NSApplication.shared.terminate(nil)
             }

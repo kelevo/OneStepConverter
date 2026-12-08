@@ -64,9 +64,16 @@ struct DropzoneView: View {
                 bottomControls
                     .zIndex(1)
             }
-            .blur(radius: viewModel.isShowing4KModal ? 10 : 0)
-            .allowsHitTesting(!viewModel.isShowing4KModal)
+            .blur(radius: (viewModel.isShowing4KModal || viewModel.isShowingTrashModal) ? 10 : 0)
+            .allowsHitTesting(!viewModel.isShowing4KModal && !viewModel.isShowingTrashModal)
             .animation(.easeInOut(duration: 0.25), value: viewModel.isShowing4KModal)
+            .animation(.easeInOut(duration: 0.25), value: viewModel.isShowingTrashModal)
+
+            // MARK: - Modal de Confirmación para Videos ya en Papelera
+            if viewModel.isShowingTrashModal {
+                TrashDuplicateModalView(viewModel: viewModel)
+                    .zIndex(21)
+            }
 
             // MARK: - Modal de Confirmación para Videos 4K+
             if viewModel.isShowing4KModal {
