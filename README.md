@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-1.0.0-864AF9?style=flat-square" alt="Version 1.0.0">
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-blue?style=flat-square&logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square&logo=swift" alt="Swift 6">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon-purple?style=flat-square&logo=apple" alt="Apple Silicon">
@@ -32,35 +33,41 @@ Anteriormente, normalizar y comprimir lotes de video requería un flujo engorros
 ### La solución en un solo paso
 **OneStepConverter** reemplaza todo ese flujo en una sola pasada directa:
 - **Inspección automática (`ffprobe`):** Analiza códecs, resoluciones, bitrate y duración exacta en microsegundos.
-- **Ingesta Múltiple de Carpetas y Videos (hasta 40 videos):** Soporta arrastrar y soltar (Drag & Drop) o seleccionar simultáneamente **múltiples carpetas completas y/o múltiples videos** con escaneo recursivo inteligente.
-- **Agrupación por Carpetas y Modo Privado:** En la vista **PROCESANDO**, los videos se agrupan visualmente bajo encabezados por carpeta de origen. Con el **Modo Privado** activo, tanto las carpetas como los videos se enmascaran automáticamente (`Carpeta 1`, `Carpeta 2`, `Video 1`, `Video 2`, etc.).
-- **Regla de Umbral de Compresión (< 300MB) y Conversión sin Aumento de Peso:** La regla de los 300 MB aplica exclusivamente a la compresión: los videos menores a 300 MB no se comprimen innecesariamente para no degradarlos. Cuando el usuario selecciona **PROCESAR** sin compresión (o el archivo es < 300 MB), se realiza un remuxeo directo ultra rápido (`-c copy` / `-tag:v hvc1` para HEVC) garantizando que el peso del archivo **nunca aumente**. Si el usuario activa la compresión en archivos $\ge$ 300 MB, se aplica compresión balanceada universal (`-crf 26`).
-- **Formatos Universales:** Soporte de salida en **MP4** ("tipo Android", universalmente compatible en cualquier reproductor), **MOV** o extracción de pista de audio en **MP3**.
-- **Monitoreo de Progreso, Logs y ETA en tiempo real:** Lectura precisa del pipe de FFmpeg para calcular porcentaje exacto, tiempo restante en formato natural (*"1 hora y 10 minutos"*) y visor de logs de diagnóstico por video.
-- **Seguridad Absoluta de Archivos:** Valida la integridad del archivo resultante (`terminationStatus == 0`, tamaño > 0, duración concordante) antes de mover el archivo original a la **Papelera de macOS** mediante `FileManager.trashItem`.
-- **Pantalla Final Unificada y Notificaciones Resilientes:** Al concluir el lote, muestra directamente en la zona de arrastre el espacio recuperado (*"Se lograron reducir 10GB"*) listo para un nuevo lote, enviando una notificación silenciosa con sonido nativo y fallback garantizado en macOS.
+- **Ingesta Múltiple sin Límite de Videos:** Soporta arrastrar y soltar (Drag & Drop) o seleccionar simultáneamente **múltiples carpetas completas y/o múltiples videos** con escaneo recursivo inteligente. Además, permite seguir agregando más videos desde la pantalla de confirmación antes de iniciar el procesamiento.
+- **Detección de Videos en Papelera:** Valida al agregar videos y antes de iniciar la conversión qué archivos ya existen en la Papelera de macOS (`~/.Trash` y papeleras de discos externos) comparando por nombre base, mostrando un modal para elegir cuáles omitir (por defecto) o volver a procesar.
+- **Confirmación Inteligente para Videos 4K+:** Detecta automáticamente videos en resolución 4K o superior y permite decidir por cada archivo si se reduce a 1080p o se conserva su resolución original.
+- **Agrupación por Carpetas y Modo Privado:** En la vista **PROCESANDO** y en los modales de confirmación, los videos se agrupan visualmente bajo encabezados por carpeta de origen. Con el **Modo Privado** activo, tanto las carpetas como los videos se enmascaran automáticamente (`Carpeta 1`, `Carpeta 2`, `Video 1`, `Video 2`, etc.).
+- **Regla de Umbral de Compresión (< 300MB) y Protección Anti-Inflación:** La regla de los 300 MB aplica exclusivamente a la compresión: los videos menores a 300 MB no se comprimen innecesariamente. Al convertir sin compresión (o en archivos < 300 MB), se realiza remuxeo directo (`-c copy` / `-tag:v hvc1` para HEVC), y una validación post-proceso garantiza que el archivo resultante **nunca pese más que el original**.
+- **Formatos Universales y Rendimiento Equilibrado:** Salida en **MP4** ("tipo Android"), **MOV** o extracción de audio en **MP3**, combinando decodificación por hardware (`VideoToolbox`) con `libx264` optimizado y límite de hilos de CPU (~50%) para mantener fluida tu Mac.
+- **Control Total de la Cola y Reanudación Resiliente (JSON):** Cancelación inmediata real de `ffmpeg` (con recalculo dinámico de totales y contador de cancelados), botón **Cancelar todo** y botón **Continuar después** respaldado por memoria corta en JSON (`~/Library/Application Support/OneStepConverter/pending_session.json`) que sobrevive a cierres normales (`Cmd+Q`) o forzados.
+- **Seguridad Absoluta de Archivos y Notificaciones:** Valida la integridad del archivo resultante (`terminationStatus == 0`, tamaño > 0, duración concordante) antes de mover el archivo original a la **Papelera de macOS** mediante `FileManager.trashItem`, mostrando el ahorro total al finalizar junto con una notificación nativa.
 
 ---
 
-## 📸 Capturas de la Aplicación (V2)
+## 📸 Capturas de la Aplicación (v1.0.0)
 
-| Inicio (Dropzone Múltiple) | Confirmación y Opciones |
+| Inicio (Dropzone Múltiple) | Arrastrando Videos (Drag & Drop) |
 | :---: | :---: |
-| ![Inicio V2](assets/InicioV2.png) | ![Confirmar Compresión V2](assets/ConfirmarCompresionV2.png) |
+| ![Inicio](assets/InicioV2.png) | ![Agregando Videos](assets/InicioAgregandoVideos.png) |
 
-| Procesando (Agrupado por Carpeta) | Proceso Completado (Vista Unificada) |
+| Confirmación y Agregar Más Videos | Modal de Confirmación 4K+ |
 | :---: | :---: |
-| ![Procesando V2](assets/ConvirtiendoV2.png) | ![Conversión Completada V2](assets/ConversionCompletadaV2.png) |
+| ![Confirmar Compresión V3](assets/ConfirmarCompresionV3.png) | ![Modal 4K+](assets/InicioConsultarComprecionVideos4K.png) |
+
+| Procesando (Controles de Cola y Reanudación) | Proceso Completado (Vista Unificada) |
+| :---: | :---: |
+| ![Procesando V3](assets/ConvirtiendoV3.png) | ![Conversión Completada](assets/ConversionCompletadaV2.png) |
 
 ---
 
 ## ✨ Características Principales
 
-- **Garantía Universal de Cero Inflación de Peso:** Al convertir sin comprimir (o para videos < 300 MB), OneStepConverter realiza remuxeo directo de streams (`-c copy` / `-tag:v hvc1`) en segundos, garantizando que el tamaño resultante sea exactamente igual o menor al original sin inflar el peso.
+- **Garantía Universal de Cero Inflación de Peso:** Remuxeo directo de streams (`-c copy` / `-tag:v hvc1`) para videos < 300 MB o sin compresión, más salvaguarda post-proceso que descarta cualquier salida más pesada que el original.
+- **Memoria Corta en JSON y Reanudación Automática:** Cada avance del lote se persiste en tiempo real (`pending_session.json`), permitiendo pausar con **Continuar después** o recuperar el progreso tras `Cmd+Q` o cierre forzado.
+- **Modales Interactivos Previos al Procesamiento:** Revisión granular tanto de videos ya presentes en la Papelera como de videos en resolución 4K o superior antes de iniciar el lote.
+- **Cancelación Real e Inmediata:** Detiene el proceso activo de `ffmpeg` al instante, actualiza `X de Y videos completados` descontando los cancelados y ofrece botón **Cancelar todo**.
 - **Diseño Espacial Dark Mode:** Interfaz construida en SwiftUI nativo con materiales Liquid Glass (`.ultraThinMaterial`), reflejos a -45° y resplandor neón púrpura pulsante continuo.
-- **Motor Asíncrono Swift 6:** Arquitectura basada en actores de concurrencia (`actor VideoProcessor`, `@Observable QueueViewModel`) sin bloqueos en el hilo principal.
-- **Límite Inteligente de Ingesta:** Protección de hasta 40 videos por lote con alerta visual en rojo neón y temporizador automático de recuperación.
-- **Cancelación Granular:** Permite omitir o eliminar videos individuales de la cola sin interrumpir el procesamiento del resto del lote.
+- **Motor Asíncrono Swift 6:** Arquitectura basada en actores de concurrencia (`actor VideoProcessor`, `@Observable QueueViewModel`) sin bloqueos en el hilo principal y con límite inteligente de CPU.
 
 ---
 
@@ -127,44 +134,48 @@ El instalador resultante estará disponible en `dist/OneStepConverter.dmg`.
 ```text
 onestepconverter/
 ├── assets/
-│   └── logo.png                        # Logotipo oficial para documentación
+│   ├── logo.png                              # Logotipo oficial para documentación
+│   └── *.png                                 # Capturas de pantalla para el README (v1.0.0)
 ├── scripts/
-│   └── build_dmg.sh                    # Script de compilación y empaquetado DMG
-├── specs/                              # Especificaciones de desarrollo (SDD)
+│   └── build_dmg.sh                          # Script de compilación y empaquetado DMG
 ├── onestepconverter/
-│   ├── onestepconverterApp.swift       # Punto de entrada y configuración de ventana (760x560)
+│   ├── onestepconverterApp.swift             # Punto de entrada y configuración de ventana (760x560)
 │   ├── App/
-│   │   └── AppDelegate.swift           # Ciclo de vida y notificaciones (UNUserNotificationCenter)
+│   │   └── AppDelegate.swift                 # Ciclo de vida y notificaciones (UNUserNotificationCenter)
 │   ├── Core/
 │   │   ├── Models/
-│   │   │   ├── VideoItem.swift         # Modelo de datos, estados, progreso, ETA y regla 300MB
-│   │   │   ├── ConversionProfile.swift # Perfiles de codificación (Equilibrado, Rápido, Audio)
-│   │   │   └── ConversionOptions.swift # Configuración de lote (comprimir, modo privado, formato)
+│   │   │   ├── VideoItem.swift               # Modelo de datos, estados, progreso, ETA, 4K+ y estado en Papelera
+│   │   │   ├── ConversionProfile.swift       # Perfiles de codificación (Equilibrado, Rápido, Audio)
+│   │   │   └── ConversionOptions.swift       # Configuración de lote (comprimir, modo privado, formato)
 │   │   ├── Services/
-│   │   │   ├── FFmpegLocator.swift     # Detección dinámica de ffmpeg/ffprobe en macOS
-│   │   │   ├── VideoInspector.swift    # Inspección de metadatos JSON con ffprobe
-│   │   │   ├── VideoProcessor.swift    # Motor de ejecución de FFmpeg y lectura de pipe:1
-│   │   │   ├── FileTrashManager.swift  # Validación de salida y envío a Papelera de macOS
-│   │   │   └── NotificationManager.swift # Despacho de notificaciones locales de macOS
+│   │   │   ├── FFmpegLocator.swift           # Detección dinámica de ffmpeg/ffprobe en macOS
+│   │   │   ├── VideoInspector.swift          # Inspección de metadatos JSON con ffprobe
+│   │   │   ├── VideoProcessor.swift          # Motor FFmpeg, cancelación real y lectura de pipe:1
+│   │   │   ├── FileTrashManager.swift        # Validación de salida, anti-inflación y envío a Papelera
+│   │   │   ├── TrashInspector.swift          # Detección de videos ya existentes en Papelera (local y volúmenes)
+│   │   │   ├── SessionPersistenceManager.swift # Persistencia JSON en tiempo real para reanudación
+│   │   │   └── NotificationManager.swift     # Despacho de notificaciones locales de macOS
 │   │   └── ViewModels/
-│   │       └── QueueViewModel.swift    # Orquestador observable del estado y la cola
+│   │       └── QueueViewModel.swift          # Orquestador observable del estado, modales y cola
 │   ├── UI/
 │   │   ├── Theme/
-│   │   │   └── AppTheme.swift          # Gradientes, paleta de colores espaciales y estilos
+│   │   │   └── AppTheme.swift                # Gradientes, paleta de colores espaciales y estilos
 │   │   ├── Components/
-│   │   │   ├── GlowingOrbView.swift    # Orbe Liquid Glass reutilizable con resplandor neón
-│   │   │   ├── NeonProgressBar.swift   # Barra de progreso púrpura neón
-│   │   │   └── VideoRowView.swift      # Fila de video con progreso y botón individual
+│   │   │   ├── GlowingOrbView.swift          # Orbe Liquid Glass reutilizable con resplandor neón
+│   │   │   ├── NeonProgressBar.swift         # Barra de progreso púrpura neón
+│   │   │   ├── VideoRowView.swift            # Fila de video con progreso y botón cancelar individual
+│   │   │   ├── FourKConfirmationModalView.swift # Modal de confirmación para reducción de videos 4K+
+│   │   │   └── TrashDuplicateModalView.swift # Modal de confirmación para videos detectados en Papelera
 │   │   └── Views/
-│   │       ├── MainContainerView.swift # Enrutador de estados de navegación
-│   │       ├── DropzoneView.swift      # Vista 1 e intermedia (Inicio y Confirmar Lote)
-│   │       ├── ConvertingView.swift    # Vista 2 (Cola de conversión y progreso global)
-│   │       └── CompletedView.swift     # Vista 3 (Resumen de métricas de reducción)
+│   │       ├── MainContainerView.swift       # Enrutador de estados de navegación
+│   │       ├── DropzoneView.swift            # Vista 1 e intermedia (Inicio, Confirmar Lote y Modales)
+│   │       ├── ConvertingView.swift          # Vista 2 (Cola agrupada, progreso global, Cancelar todo y Continuar después)
+│   │       └── CompletedView.swift           # Vista 3 (Resumen de métricas de reducción)
 │   ├── Resources/
-│   │   ├── Fonts/                      # Tipografías Inter integradas
-│   │   └── Logo.png                    # Icono en alta resolución
-│   └── Assets.xcassets/                # Catálogo de imágenes vectoriales y AppIcon
-└── onestepconverter.xcodeproj/        # Configuración del proyecto Xcode
+│   │   ├── Fonts/                            # Tipografías Inter integradas
+│   │   └── Logo.png                          # Icono en alta resolución
+│   └── Assets.xcassets/                      # Catálogo de imágenes vectoriales y AppIcon
+└── onestepconverter.xcodeproj/               # Configuración del proyecto Xcode
 ```
 
 ---
