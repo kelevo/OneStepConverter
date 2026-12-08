@@ -86,6 +86,7 @@ final class QueueViewModel {
     private var isCancellingAll: Bool = false
     private var limitExceededTimerTask: Task<Void, Never>?
     private var stateBeforeExceeded: DropzoneUIState = .idle
+    private var processingActivity: NSObjectProtocol?
 
     init() {
         restoreSavedSessionIfNeeded()
@@ -500,10 +501,9 @@ final class QueueViewModel {
         conversionTask?.cancel()
         conversionTask = nil
         currentProcessingId = nil
-        items.removeAll()
+        endProcessingActivity()
         resetOptions()
-        uiState = .idle
-        screenState = .dropzone
+        transitionToDropzone(clearingItems: true)
     }
 
     /// Acción de cancelación del lote desde la vista de confirmación
@@ -537,9 +537,7 @@ final class QueueViewModel {
         // Guardar checkpoint inmediato en disco para resiliencia ante cierre forzado o "Continuar después"
         saveSessionCheckpoint()
 
-        withAnimation(.easeInOut(duration: 0.35)) {
-            screenState = .converting
-        }
+        screenState = .converting
 
         conversionTask?.cancel()
         conversionTask = Task {
@@ -549,6 +547,9 @@ final class QueueViewModel {
 
     /// Procesa secuencialmente cada video de la cola (1 a la vez)
     private func processQueue() async {
+        beginProcessingActivity()
+        defer { endProcessingActivity() }
+
         while !Task.isCancelled {
             // Buscar el siguiente ítem que esté en espera
             guard let nextIndex = items.firstIndex(where: { $0.status == .queued || $0.status == .ready }) else {
@@ -675,12 +676,33 @@ final class QueueViewModel {
             savedFormatted: formattedSaved
         )
 
-        // Transicionar a la Dropzone unificada con métricas y limpiar la cola
-        self.uiState = .idle
-        withAnimation(.easeInOut(duration: 0.35)) {
-            self.screenState = .dropzone
+        // Transicionar de forma atómica a la Dropzone unificada con métricas y limpiar la cola
+        self.transitionToDropzone(clearingItems: true)
+    }
+
+    /// Actualiza en un solo paso atómico en @MainActor la transición de regreso a Dropzone
+    private func transitionToDropzone(clearingItems: Bool) {
+        if clearingItems {
+            self.items.removeAll()
         }
-        self.items.removeAll()
+        self.uiState = .idle
+        self.screenState = .dropzone
+    }
+
+    /// Declara una actividad de usuario en macOS para evitar App Nap durante lotes largos en segundo plano
+    private func beginProcessingActivity() {
+        guard processingActivity == nil else { return }
+        processingActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Procesando lote de videos en OneStepConverter"
+        )
+    }
+
+    /// Libera de forma idempotente la actividad declarada en ProcessInfo
+    private func endProcessingActivity() {
+        guard let activity = processingActivity else { return }
+        ProcessInfo.processInfo.endActivity(activity)
+        processingActivity = nil
     }
 
     /// Persiste un snapshot actualizado del lote en curso (memoria corta en JSON)
@@ -745,11 +767,8 @@ final class QueueViewModel {
         Task {
             await processor.cancel()
             await MainActor.run {
-                self.uiState = .idle
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    self.screenState = .dropzone
-                }
-                self.items.removeAll()
+                self.endProcessingActivity()
+                self.transitionToDropzone(clearingItems: true)
                 self.isCancellingAll = false
             }
         }
@@ -761,6 +780,7 @@ final class QueueViewModel {
         conversionTask?.cancel()
         conversionTask = nil
         currentProcessingId = nil
+        endProcessingActivity()
 
         // Revertir cualquier video en proceso activo a .queued para reanudarlo limpio después
         for idx in items.indices {
@@ -828,11 +848,10 @@ final class QueueViewModel {
 
     /// Elimina un ítem de la lista (para videos completados o descartados)
     func removeItem(id: UUID) {
-        withAnimation(.easeInOut(duration: 0.25)) {
-            items.removeAll(where: { $0.id == id })
-            if items.isEmpty {
-                screenState = .dropzone
-            }
+        items.removeAll(where: { $0.id == id })
+        if items.isEmpty {
+            SessionPersistenceManager.clear()
+            transitionToDropzone(clearingItems: false)
         }
     }
 

@@ -80,13 +80,6 @@ struct ConvertingView: View {
                     .padding(.bottom, 22)
             }
         }
-        .onChange(of: viewModel.items.isEmpty) { _, isEmpty in
-            if isEmpty && viewModel.screenState == .converting {
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    viewModel.screenState = .dropzone
-                }
-            }
-        }
     }
 
     // MARK: - Encabezado de Carpeta (ConvirtiendoV2.png)
