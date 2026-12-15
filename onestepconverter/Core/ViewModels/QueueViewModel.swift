@@ -72,15 +72,25 @@ final class QueueViewModel {
     /// Controla la visibilidad del modal de confirmación para videos 4K+
     var isShowing4KModal: Bool = false
 
-    /// Límite estricto de videos por lote
-    let maxBatchLimit: Int = 40
+    /// Controla la visibilidad del modal de confirmación para videos ya presentes en la Papelera
+    var isShowingTrashModal: Bool = false
+
+    /// Indica si la cola fue restaurada desde "Continuar después" y espera reanudación
+    var isSessionPaused: Bool = false
 
     // MARK: - Propiedades Privadas del Motor
     private let processor = VideoProcessor()
     private var conversionTask: Task<Void, Never>?
     private var currentProcessingId: UUID?
+    private var isPausingForLater: Bool = false
+    private var isCancellingAll: Bool = false
     private var limitExceededTimerTask: Task<Void, Never>?
     private var stateBeforeExceeded: DropzoneUIState = .idle
+    private var processingActivity: NSObjectProtocol?
+
+    init() {
+        restoreSavedSessionIfNeeded()
+    }
 
     /// Extensiones de video compatibles para ingesta (.ts incluido)
     private let supportedExtensions: Set<String> = [
@@ -99,23 +109,41 @@ final class QueueViewModel {
         items.filter { $0.status == .completed }.count
     }
 
+    /// Cantidad de videos cancelados en el lote actual
+    var cancelledCount: Int {
+        items.filter { $0.status == .cancelled }.count
+    }
+
+    /// Total de videos activos del lote (excluyendo cancelados)
+    var activeTotalCount: Int {
+        items.filter { $0.status != .cancelled }.count
+    }
+
+    /// Subtítulo formateado para videos cancelados (ej. "1 video cancelado", "4 videos cancelados")
+    var formattedCancelledCount: String? {
+        let count = cancelledCount
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 video cancelado" : "\(count) videos cancelados"
+    }
+
     /// Cantidad de videos que finalizaron (completados, cancelados o fallidos)
     var processedCount: Int {
         items.filter { $0.status == .completed || $0.status == .cancelled || isFailed($0.status) }.count
     }
 
-    /// Progreso general del lote (0.0 a 1.0)
+    /// Progreso general del lote (0.0 a 1.0) excluyendo los videos cancelados
     var globalProgress: Double {
-        guard !items.isEmpty else { return 0.0 }
-        let total = items.reduce(0.0) { sum, item in
+        let activeItems = items.filter { $0.status != .cancelled }
+        guard !activeItems.isEmpty else { return 0.0 }
+        let total = activeItems.reduce(0.0) { sum, item in
             switch item.status {
             case .completed: return sum + 1.0
             case .converting: return sum + item.progress
-            case .cancelled, .failed: return sum + 1.0
+            case .failed: return sum + 1.0
             default: return sum + 0.0
             }
         }
-        return min(1.0, max(0.0, total / Double(items.count)))
+        return min(1.0, max(0.0, total / Double(activeItems.count)))
     }
 
     /// Tiempo total restante estimado formateado en horas y minutos naturales
@@ -222,16 +250,9 @@ final class QueueViewModel {
         // Si había un resumen de lote previo, limpiarlo de inmediato
         lastBatchMetrics = nil
 
-        // Recolectar archivos candidatos recursivamente
+        // Recolectar archivos candidatos recursivamente (sin límite máximo de videos)
         let candidateURLs = collectVideoFiles(from: urls)
         guard !candidateURLs.isEmpty else { return }
-
-        // Validar límite estricto de 40 videos:
-        // Si el total acumulado superaría el límite, rechazar TODO el lote entrante
-        if items.count + candidateURLs.count > maxBatchLimit {
-            triggerLimitExceeded()
-            return
-        }
 
         // Cancelar timer de error si estaba activo
         cancelLimitExceededTimer()
@@ -244,6 +265,9 @@ final class QueueViewModel {
 
         // Agregar los videos válidos a la lista (sin filtrar duplicados según especificación)
         items.append(contentsOf: inspectedItems)
+
+        // Validar al agregar qué videos ya existen por nombre en la Papelera
+        refreshTrashDetection()
 
         // Actualizar estado final de la vista
         if !items.isEmpty {
@@ -308,10 +332,92 @@ final class QueueViewModel {
         }
     }
 
-    /// Evalúa si debe mostrarse el modal de confirmación 4K+ antes de iniciar la conversión
+    /// Videos detectados en Papelera agrupados por carpeta padre preservando el orden de aparición e índices globales
+    var groupedTrashItems: [VideoFolderGroup] {
+        var folderOrder: [String] = []
+        var folderNames: [String: String] = [:]
+        var entriesByFolder: [String: [VideoFolderEntry]] = [:]
+
+        for (idx, item) in items.enumerated() where item.isAlreadyInTrash {
+            let path = item.sourceFolderPath
+            if entriesByFolder[path] == nil {
+                folderOrder.append(path)
+                folderNames[path] = item.sourceFolderName
+                entriesByFolder[path] = []
+            }
+            entriesByFolder[path]?.append(VideoFolderEntry(globalIndex: idx + 1, item: item))
+        }
+
+        return folderOrder.enumerated().map { groupOffset, path in
+            VideoFolderGroup(
+                id: path,
+                folderName: folderNames[path] ?? "Carpeta",
+                folderIndex: groupOffset + 1,
+                entries: entriesByFolder[path] ?? []
+            )
+        }
+    }
+
+    /// Actualiza la marca `isAlreadyInTrash` en todos los videos de la cola comparando por nombre con la Papelera
+    func refreshTrashDetection() {
+        let urls = items.map { $0.sourceURL }
+        let trashBaseNames = TrashInspector.collectTrashBaseNames(for: urls)
+        for idx in items.indices {
+            let inTrash = TrashInspector.isVideoInTrash(fileName: items[idx].fileName, trashBaseNames: trashBaseNames)
+            items[idx].isAlreadyInTrash = inTrash
+        }
+    }
+
+    /// Evalúa validaciones previas (Papelera -> 4K+) antes de iniciar la conversión
     func requestStartConversion() {
         guard !items.isEmpty else { return }
 
+        // 1. Revalidar la Papelera justo al pulsar PROCESAR
+        refreshTrashDetection()
+
+        if items.contains(where: { $0.isAlreadyInTrash }) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                isShowingTrashModal = true
+            }
+            return
+        }
+
+        // 2. Continuar con validación de videos 4K+ o iniciar procesamiento
+        proceedTo4KOrStart()
+    }
+
+    /// Actualiza la preferencia individual de reprocesamiento para un video ya existente en la Papelera
+    func setReprocessIfInTrash(id: UUID, enabled: Bool) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].shouldReprocessIfInTrash = enabled
+    }
+
+    /// Cierra el modal de videos en Papelera sin iniciar el procesamiento
+    func cancelTrashModal() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isShowingTrashModal = false
+        }
+    }
+
+    /// Aplica la selección del modal de Papelera (omite los no marcados) y continúa hacia 4K+ o procesamiento
+    func confirmTrashModalAndContinue() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isShowingTrashModal = false
+        }
+
+        // Omitir de la cola los videos que ya están en Papelera y el usuario decidió NO reprocesar
+        items.removeAll { $0.isAlreadyInTrash && !$0.shouldReprocessIfInTrash }
+
+        guard !items.isEmpty else {
+            uiState = .idle
+            return
+        }
+
+        proceedTo4KOrStart()
+    }
+
+    /// Evalúa si debe mostrarse el modal de confirmación 4K+ o iniciar la conversión directamente
+    private func proceedTo4KOrStart() {
         let has4KToConfirm = options.shouldCompress
             && options.outputFormat != .mp3
             && items.contains(where: { $0.is4KOrHigher })
@@ -354,7 +460,7 @@ final class QueueViewModel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Selecciona una o más carpetas o videos (máximo 40 videos por lote)."
+        panel.message = "Selecciona una o más carpetas o videos."
         panel.prompt = "Seleccionar"
 
         var allowedTypes: [UTType] = [
@@ -395,10 +501,9 @@ final class QueueViewModel {
         conversionTask?.cancel()
         conversionTask = nil
         currentProcessingId = nil
-        items.removeAll()
+        endProcessingActivity()
         resetOptions()
-        uiState = .idle
-        screenState = .dropzone
+        transitionToDropzone(clearingItems: true)
     }
 
     /// Acción de cancelación del lote desde la vista de confirmación
@@ -417,6 +522,10 @@ final class QueueViewModel {
     func startConversion() {
         guard !items.isEmpty else { return }
 
+        isPausingForLater = false
+        isCancellingAll = false
+        isSessionPaused = false
+
         // Actualizar extensión de salida en cada item según las opciones seleccionadas
         for i in items.indices {
             items[i].targetExtension = options.outputFormat.fileExtension
@@ -425,9 +534,10 @@ final class QueueViewModel {
             items[i].etaSeconds = nil
         }
 
-        withAnimation(.easeInOut(duration: 0.35)) {
-            screenState = .converting
-        }
+        // Guardar checkpoint inmediato en disco para resiliencia ante cierre forzado o "Continuar después"
+        saveSessionCheckpoint()
+
+        screenState = .converting
 
         conversionTask?.cancel()
         conversionTask = Task {
@@ -437,6 +547,9 @@ final class QueueViewModel {
 
     /// Procesa secuencialmente cada video de la cola (1 a la vez)
     private func processQueue() async {
+        beginProcessingActivity()
+        defer { endProcessingActivity() }
+
         while !Task.isCancelled {
             // Buscar el siguiente ítem que esté en espera
             guard let nextIndex = items.firstIndex(where: { $0.status == .queued || $0.status == .ready }) else {
@@ -516,9 +629,22 @@ final class QueueViewModel {
                     }
                 }
             }
+
+            // Persistir progreso tras cada video para sobrevivir a cierres inesperados o forzados
+            if !isPausingForLater && !isCancellingAll {
+                saveSessionCheckpoint()
+            }
         }
 
         currentProcessingId = nil
+
+        // Si el usuario eligió "Continuar después" o "Cancelar todo", esos flujos ya gestionan el cierre/transición
+        if isPausingForLater || isCancellingAll {
+            return
+        }
+
+        // Lote completado normalmente: limpiar cualquier sesión guardada previamente
+        SessionPersistenceManager.clear()
 
         // Guardar métricas del lote finalizado para la pantalla Dropzone unificada
         let saved = self.totalSavedBytes
@@ -550,36 +676,182 @@ final class QueueViewModel {
             savedFormatted: formattedSaved
         )
 
-        // Transicionar a la Dropzone unificada con métricas y limpiar la cola
-        self.uiState = .idle
-        withAnimation(.easeInOut(duration: 0.35)) {
-            self.screenState = .dropzone
-        }
-        self.items.removeAll()
+        // Transicionar de forma atómica a la Dropzone unificada con métricas y limpiar la cola
+        self.transitionToDropzone(clearingItems: true)
     }
 
-    /// Cancela un ítem individual de la cola
+    /// Actualiza en un solo paso atómico en @MainActor la transición de regreso a Dropzone
+    private func transitionToDropzone(clearingItems: Bool) {
+        if clearingItems {
+            self.items.removeAll()
+        }
+        self.uiState = .idle
+        self.screenState = .dropzone
+    }
+
+    /// Declara una actividad de usuario en macOS para evitar App Nap durante lotes largos en segundo plano
+    private func beginProcessingActivity() {
+        guard processingActivity == nil else { return }
+        processingActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "Procesando lote de videos en OneStepConverter"
+        )
+    }
+
+    /// Libera de forma idempotente la actividad declarada en ProcessInfo
+    private func endProcessingActivity() {
+        guard let activity = processingActivity else { return }
+        ProcessInfo.processInfo.endActivity(activity)
+        processingActivity = nil
+    }
+
+    /// Persiste un snapshot actualizado del lote en curso (memoria corta en JSON)
+    private func saveSessionCheckpoint() {
+        guard !items.isEmpty else { return }
+        SessionPersistenceManager.save(items: items, options: options)
+    }
+
+    /// Cancela un ítem individual de la cola (detiene inmediatamente ffmpeg si está en proceso)
     func cancelItem(id: UUID) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
 
         if items[index].status == .converting {
-            // Cancelar el proceso en ejecución activa
+            items[index].status = .cancelled
+            items[index].progress = 0.0
+            items[index].etaSeconds = nil
+            saveSessionCheckpoint()
             Task {
                 await processor.cancel()
             }
-            items[index].status = .cancelled
         } else if items[index].status == .queued || items[index].status == .ready {
             items[index].status = .cancelled
+            items[index].progress = 0.0
+            items[index].etaSeconds = nil
+            saveSessionCheckpoint()
         }
+    }
+
+    /// Cancela todo el lote en curso, detiene ffmpeg y vuelve a la Dropzone preservando métricas de los ya completados
+    func cancelAll() {
+        isCancellingAll = true
+        isSessionPaused = false
+        conversionTask?.cancel()
+        conversionTask = nil
+        currentProcessingId = nil
+        SessionPersistenceManager.clear()
+
+        // Marcar todos los videos pendientes o en conversión como cancelados
+        for idx in items.indices {
+            if items[idx].status == .converting || items[idx].status == .queued || items[idx].status == .ready {
+                items[idx].status = .cancelled
+                items[idx].progress = 0.0
+                items[idx].etaSeconds = nil
+            }
+        }
+
+        // Preservar métricas si ya se habían completado videos antes de cancelar todo
+        let count = self.completedVideosCount
+        if count > 0 {
+            self.lastBatchMetrics = LastBatchMetrics(
+                completedVideosCount: count,
+                totalOriginalBytes: self.totalOriginalBytes,
+                totalFinalBytes: self.totalFinalBytes,
+                totalSavedBytes: self.totalSavedBytes,
+                formattedTotalSaved: self.formattedTotalSaved,
+                formattedTotalOriginal: self.formattedTotalOriginal,
+                formattedTotalFinal: self.formattedTotalFinal,
+                hasStorageSavings: self.hasStorageSavings
+            )
+        }
+
+        Task {
+            await processor.cancel()
+            await MainActor.run {
+                self.endProcessingActivity()
+                self.transitionToDropzone(clearingItems: true)
+                self.isCancellingAll = false
+            }
+        }
+    }
+
+    /// Detiene el video en curso, guarda el progreso inmediatamente en JSON y cierra la aplicación
+    func continueLaterAndQuit() {
+        isPausingForLater = true
+        conversionTask?.cancel()
+        conversionTask = nil
+        currentProcessingId = nil
+        endProcessingActivity()
+
+        // Revertir cualquier video en proceso activo a .queued para reanudarlo limpio después
+        for idx in items.indices {
+            if items[idx].status == .converting {
+                items[idx].status = .queued
+                items[idx].progress = 0.0
+                items[idx].etaSeconds = nil
+            }
+        }
+
+        // Guardar sincrónicamente ANTES de cancelar/cerrar para garantizar persistencia incluso ante cierre forzado
+        SessionPersistenceManager.save(items: self.items, options: self.options)
+
+        Task {
+            await processor.cancel()
+            await MainActor.run {
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+
+    /// Reanuda una sesión restaurada desde "Continuar después"
+    func resumeSavedSession() {
+        guard isSessionPaused else { return }
+        isSessionPaused = false
+        isPausingForLater = false
+        isCancellingAll = false
+
+        conversionTask?.cancel()
+        conversionTask = Task {
+            await self.processQueue()
+        }
+    }
+
+    /// Restaura automáticamente una sesión guardada al iniciar la aplicación si aún hay videos pendientes válidos
+    private func restoreSavedSessionIfNeeded() {
+        guard let session = SessionPersistenceManager.load() else { return }
+        let fileManager = FileManager.default
+
+        var restoredItems: [VideoItem] = []
+        for persisted in session.items {
+            let item = persisted.toVideoItem()
+            // Para videos pendientes, validar que el archivo siga existiendo en disco
+            if item.status == .queued || item.status == .ready {
+                if fileManager.fileExists(atPath: item.sourceURL.path) {
+                    restoredItems.append(item)
+                }
+            } else {
+                // Conservar completados, cancelados o fallidos para mostrar el contexto exacto
+                restoredItems.append(item)
+            }
+        }
+
+        let hasPending = restoredItems.contains(where: { $0.status == .queued || $0.status == .ready })
+        guard hasPending else {
+            SessionPersistenceManager.clear()
+            return
+        }
+
+        self.options = session.options.toConversionOptions()
+        self.items = restoredItems
+        self.isSessionPaused = true
+        self.screenState = .converting
     }
 
     /// Elimina un ítem de la lista (para videos completados o descartados)
     func removeItem(id: UUID) {
-        withAnimation(.easeInOut(duration: 0.25)) {
-            items.removeAll(where: { $0.id == id })
-            if items.isEmpty {
-                screenState = .dropzone
-            }
+        items.removeAll(where: { $0.id == id })
+        if items.isEmpty {
+            SessionPersistenceManager.clear()
+            transitionToDropzone(clearingItems: false)
         }
     }
 

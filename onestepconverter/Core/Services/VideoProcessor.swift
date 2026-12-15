@@ -263,23 +263,32 @@ actor VideoProcessor {
 
         return try await withTaskCancellationHandler {
             do {
-                try process.run()
-                // Reducir prioridad UNIX del subproceso FFmpeg (nice +10) para no ralentizar apps en primer plano
-                setpriority(PRIO_PROCESS, id_t(process.processIdentifier), 10)
-                process.waitUntilExit()
+                let terminationStatus: Int32 = try await withCheckedThrowingContinuation { continuation in
+                    process.terminationHandler = { terminatedProcess in
+                        continuation.resume(returning: terminatedProcess.terminationStatus)
+                    }
+                    do {
+                        try process.run()
+                        // Reducir prioridad UNIX del subproceso FFmpeg (nice +10) para no ralentizar apps en primer plano
+                        setpriority(PRIO_PROCESS, id_t(process.processIdentifier), 10)
+                    } catch {
+                        process.terminationHandler = nil
+                        continuation.resume(throwing: error)
+                    }
+                }
 
                 fileHandle.readabilityHandler = nil
                 errHandle.readabilityHandler = nil
                 currentProcess = nil
 
-                if isCancelled || process.terminationStatus == 15 || process.terminationStatus == 9 {
+                if isCancelled || terminationStatus == 15 || terminationStatus == 9 {
                     try? FileManager.default.removeItem(at: tempURL)
                     throw VideoProcessingError.cancelled
                 }
 
-                guard process.terminationStatus == 0 else {
+                guard terminationStatus == 0 else {
                     try? FileManager.default.removeItem(at: tempURL)
-                    throw VideoProcessingError.processFailed(process.terminationStatus, logCapture.log.suffix(2000).description)
+                    throw VideoProcessingError.processFailed(terminationStatus, logCapture.log.suffix(2000).description)
                 }
 
                 guard FileManager.default.fileExists(atPath: tempURL.path) else {
@@ -314,11 +323,17 @@ actor VideoProcessor {
         }
     }
 
-    /// Cancela de inmediato el proceso en ejecución y limpia los archivos temporales
+    /// Cancela de inmediato el proceso en ejecución (SIGTERM con escalado a SIGKILL) y limpia los archivos temporales
     func cancel() {
         isCancelled = true
         if let proc = currentProcess, proc.isRunning {
+            let pid = proc.processIdentifier
             proc.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.30) {
+                if proc.isRunning {
+                    kill(pid, SIGKILL)
+                }
+            }
         }
         if let url = currentTempURL {
             try? FileManager.default.removeItem(at: url)
@@ -404,7 +419,7 @@ actor VideoProcessor {
                         "-movflags", "+faststart"
                     ])
                 } else {
-                    // Formato fuente obsoleto no compatible con MP4 (ej. MPEG-2 de archivos .ts): transcodificación segura sin inflar peso
+                    // Formato fuente no compatible con copia directa (ej. AV1, VP9, MPEG-2): transcodificación segura sin inflar peso
                     var transcodeArgs: [String] = [
                         "-c:v", "libx264",
                         "-preset", "fast",
@@ -415,17 +430,15 @@ actor VideoProcessor {
                         "-b:a", "128k",
                         "-movflags", "+faststart"
                     ]
-                    // Techo de bitrate basado en el archivo original para garantizar que nunca aumente
+                    // Techo estricto de bitrate de video (descontando audio 128k) para garantizar que el archivo no aumente de peso
                     if item.durationSeconds > 0 {
-                        let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
-                        if originalBitrateKbps > 100 {
-                            let targetBitrateKbps = max(100, Int(Double(originalBitrateKbps) * 0.88))
-                            transcodeArgs.append(contentsOf: [
-                                "-b:v", "\(targetBitrateKbps)k",
-                                "-maxrate", "\(targetBitrateKbps)k",
-                                "-bufsize", "\(targetBitrateKbps * 2)k"
-                            ])
-                        }
+                        let originalTotalKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
+                        let availableVideoKbps = max(100, originalTotalKbps - 128)
+                        let maxVideoKbps = max(100, Int(Double(availableVideoKbps) * 0.88))
+                        transcodeArgs.append(contentsOf: [
+                            "-maxrate", "\(maxVideoKbps)k",
+                            "-bufsize", "\(maxVideoKbps * 2)k"
+                        ])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }
@@ -481,15 +494,13 @@ actor VideoProcessor {
                         "-b:a", "128k"
                     ]
                     if item.durationSeconds > 0 {
-                        let originalBitrateKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
-                        if originalBitrateKbps > 100 {
-                            let targetBitrateKbps = max(100, Int(Double(originalBitrateKbps) * 0.88))
-                            transcodeArgs.append(contentsOf: [
-                                "-b:v", "\(targetBitrateKbps)k",
-                                "-maxrate", "\(targetBitrateKbps)k",
-                                "-bufsize", "\(targetBitrateKbps * 2)k"
-                            ])
-                        }
+                        let originalTotalKbps = Int((Double(item.fileSizeBytes) * 8.0) / (item.durationSeconds * 1000.0))
+                        let availableVideoKbps = max(100, originalTotalKbps - 128)
+                        let maxVideoKbps = max(100, Int(Double(availableVideoKbps) * 0.88))
+                        transcodeArgs.append(contentsOf: [
+                            "-maxrate", "\(maxVideoKbps)k",
+                            "-bufsize", "\(maxVideoKbps * 2)k"
+                        ])
                     }
                     args.append(contentsOf: transcodeArgs)
                 }

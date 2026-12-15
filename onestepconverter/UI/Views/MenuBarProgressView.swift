@@ -23,10 +23,6 @@ struct MenuBarLabelView: View {
         return copy
     }()
 
-    private var activeTotalCount: Int {
-        viewModel.items.filter { $0.status != .cancelled }.count
-    }
-
     var body: some View {
         HStack(spacing: 4) {
             if let nsImage = Self.statusBarIcon {
@@ -36,7 +32,7 @@ struct MenuBarLabelView: View {
                 Image(systemName: "video.fill")
             }
 
-            Text("\(viewModel.completedCount)/\(activeTotalCount)")
+            Text("\(viewModel.completedCount)/\(viewModel.activeTotalCount)")
                 .font(.system(size: 12, weight: .semibold))
                 .monospacedDigit()
         }
@@ -47,16 +43,6 @@ struct MenuBarLabelView: View {
 struct MenuBarProgressView: View {
     let viewModel: QueueViewModel
     @State private var isOpenHovered: Bool = false
-
-    private var activeTotalCount: Int {
-        viewModel.items.filter { $0.status != .cancelled }.count
-    }
-
-    private var formattedCancelledCount: String? {
-        let count = viewModel.items.filter { $0.status == .cancelled }.count
-        guard count > 0 else { return nil }
-        return count == 1 ? "1 video cancelado" : "\(count) videos cancelados"
-    }
 
     private var percentageText: String {
         let clamped = min(1.0, max(0.0, viewModel.globalProgress))
@@ -103,20 +89,20 @@ struct MenuBarProgressView: View {
 
             // Conteo global, cancelados y tiempo restante (mismo formato que ConvertingView)
             VStack(spacing: 4) {
-                Text("\(viewModel.completedCount) de \(activeTotalCount) videos completados")
+                Text("\(viewModel.completedCount) de \(viewModel.activeTotalCount) videos completados")
                     .font(Font.custom("Inter-Regular_Bold", size: 15))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
 
-                if let cancelledText = formattedCancelledCount {
+                if let cancelledText = viewModel.formattedCancelledCount {
                     Text(cancelledText)
                         .font(Font.custom("Inter-Regular_SemiBold", size: 12))
                         .foregroundStyle(AppTheme.Colors.errorRed)
                         .frame(maxWidth: .infinity)
                 }
 
-                Text(viewModel.formattedTotalRemainingTime)
+                Text(viewModel.isSessionPaused ? "Sesión pausada" : viewModel.formattedTotalRemainingTime)
                     .font(Font.custom("Inter-Regular", size: 12))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

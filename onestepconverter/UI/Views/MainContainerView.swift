@@ -24,19 +24,15 @@ struct MainContainerView: View {
             }
             .frame(height: 28)
 
-            // Contenido dinámico según el estado actual de la máquina de estados
-            Group {
+            // Contenido dinámico determinista según el estado actual de la máquina de estados
+            ZStack {
                 switch queueViewModel.screenState {
                 case .dropzone, .completed:
                     DropzoneView(viewModel: queueViewModel)
-                        .transition(.opacity)
                 case .converting:
                     ConvertingView(viewModel: queueViewModel)
-                        .transition(.opacity)
                 }
             }
-            .id(queueViewModel.screenState)
-            .animation(.easeInOut(duration: 0.35), value: queueViewModel.screenState)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(AppTheme.Colors.spaceBlack)

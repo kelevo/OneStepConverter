@@ -29,6 +29,8 @@ nonisolated struct VideoItem: Identifiable, Sendable {
     let width: Int
     let height: Int
     var downscale4KTo1080p: Bool
+    var isAlreadyInTrash: Bool
+    var shouldReprocessIfInTrash: Bool
     var status: VideoStatus
     var progress: Double
     var etaSeconds: Double?
@@ -49,6 +51,8 @@ nonisolated struct VideoItem: Identifiable, Sendable {
         width: Int = 0,
         height: Int = 0,
         downscale4KTo1080p: Bool = true,
+        isAlreadyInTrash: Bool = false,
+        shouldReprocessIfInTrash: Bool = false,
         status: VideoStatus = .ready,
         progress: Double = 0.0,
         etaSeconds: Double? = nil,
@@ -68,6 +72,8 @@ nonisolated struct VideoItem: Identifiable, Sendable {
         self.width = width
         self.height = height
         self.downscale4KTo1080p = downscale4KTo1080p
+        self.isAlreadyInTrash = isAlreadyInTrash
+        self.shouldReprocessIfInTrash = shouldReprocessIfInTrash
         self.status = status
         self.progress = progress
         self.etaSeconds = etaSeconds
