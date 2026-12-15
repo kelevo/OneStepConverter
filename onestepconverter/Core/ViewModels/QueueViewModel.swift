@@ -685,10 +685,11 @@ final class QueueViewModel {
     }
 
     /// Pone el foco del sistema en la aplicación y activa su ventana principal
-    private func bringAppToFront() {
+    func bringAppToFront() {
         NSApplication.shared.activate(ignoringOtherApps: true)
-        if let window = NSApplication.shared.windows.first(where: { $0.canBecomeKey }) ?? NSApplication.shared.windows.first {
-            window.makeKeyAndOrderFront(nil)
-        }
+        let mainWindow = NSApplication.shared.windows.first(where: { $0.canBecomeKey && !($0 is NSPanel) })
+            ?? NSApplication.shared.windows.first(where: { $0.canBecomeKey })
+            ?? NSApplication.shared.windows.first
+        mainWindow?.makeKeyAndOrderFront(nil)
     }
 }

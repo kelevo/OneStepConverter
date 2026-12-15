@@ -9,7 +9,7 @@
 import SwiftUI
 
 struct MainContainerView: View {
-    @State private var queueViewModel = QueueViewModel()
+    var queueViewModel: QueueViewModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,5 +48,5 @@ struct MainContainerView: View {
 }
 
 #Preview {
-    MainContainerView()
+    MainContainerView(queueViewModel: QueueViewModel())
 }

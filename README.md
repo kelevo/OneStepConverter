@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-1.0.0-864AF9?style=flat-square" alt="Version 1.0.0">
   <img src="https://img.shields.io/badge/Platform-macOS%2014.0%2B-blue?style=flat-square&logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Swift-6.0-orange?style=flat-square&logo=swift" alt="Swift 6">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon-purple?style=flat-square&logo=apple" alt="Apple Silicon">
@@ -32,25 +33,31 @@ Anteriormente, normalizar y comprimir lotes de video requería un flujo engorros
 ### La solución en un solo paso
 **OneStepConverter** reemplaza todo ese flujo en una sola pasada directa:
 - **Inspección automática (`ffprobe`):** Analiza códecs, resoluciones, bitrate y duración exacta en microsegundos.
-- **Ingesta Múltiple de Carpetas y Videos (hasta 40 videos):** Soporta arrastrar y soltar (Drag & Drop) o seleccionar simultáneamente **múltiples carpetas completas y/o múltiples videos** con escaneo recursivo inteligente.
-- **Agrupación por Carpetas y Modo Privado:** En la vista **PROCESANDO**, los videos se agrupan visualmente bajo encabezados por carpeta de origen. Con el **Modo Privado** activo, tanto las carpetas como los videos se enmascaran automáticamente (`Carpeta 1`, `Carpeta 2`, `Video 1`, `Video 2`, etc.).
-- **Regla de Umbral de Compresión (< 300MB) y Conversión sin Aumento de Peso:** La regla de los 300 MB aplica exclusivamente a la compresión: los videos menores a 300 MB no se comprimen innecesariamente para no degradarlos. Cuando el usuario selecciona **PROCESAR** sin compresión (o el archivo es < 300 MB), se realiza un remuxeo directo ultra rápido (`-c copy` / `-tag:v hvc1` para HEVC) garantizando que el peso del archivo **nunca aumente**. Si el usuario activa la compresión en archivos $\ge$ 300 MB, se aplica compresión balanceada universal (`-crf 26`).
-- **Formatos Universales:** Soporte de salida en **MP4** ("tipo Android", universalmente compatible en cualquier reproductor), **MOV** o extracción de pista de audio en **MP3**.
-- **Monitoreo de Progreso, Logs y ETA en tiempo real:** Lectura precisa del pipe de FFmpeg para calcular porcentaje exacto, tiempo restante en formato natural (*"1 hora y 10 minutos"*) y visor de logs de diagnóstico por video.
-- **Seguridad Absoluta de Archivos:** Valida la integridad del archivo resultante (`terminationStatus == 0`, tamaño > 0, duración concordante) antes de mover el archivo original a la **Papelera de macOS** mediante `FileManager.trashItem`.
-- **Pantalla Final Unificada y Notificaciones Resilientes:** Al concluir el lote, muestra directamente en la zona de arrastre el espacio recuperado (*"Se lograron reducir 10GB"*) listo para un nuevo lote, enviando una notificación silenciosa con sonido nativo y fallback garantizado en macOS.
+- **Ingesta Múltiple sin Límite de Videos:** Soporta arrastrar y soltar (Drag & Drop) o seleccionar simultáneamente **múltiples carpetas completas y/o múltiples videos** con escaneo recursivo inteligente, permitiendo seguir agregando archivos antes de iniciar el procesamiento.
+- **Detección de Videos en Papelera y Modal 4K+:** Valida al agregar videos y antes de procesar qué archivos ya existen en la Papelera de macOS (local y volúmenes externos) para elegir si omitirlos o reprocesarlos, y consulta individualmente si reducir videos 4K+ a 1080p.
+- **Agrupación por Carpetas y Modo Privado:** En la vista **PROCESANDO** y modales, los videos se agrupan bajo encabezados por carpeta de origen. Con el **Modo Privado** activo, tanto carpetas como videos (y popovers de error) se enmascaran automáticamente (`Carpeta 1`, `Video 1`, etc.).
+- **Regla de Umbral de Compresión (< 300MB) y Protección Anti-Inflación:** Los videos menores a 300 MB no se comprimen innecesariamente; al convertir sin compresión se realiza remuxeo directo (`-c copy` / `-tag:v hvc1`) y una validación post-proceso garantiza que el archivo resultante **nunca pese más que el original**.
+- **Formatos Universales:** Soporte de salida en **MP4** ("tipo Android"), **MOV** o extracción de audio en **MP3**, con decodificación por hardware (`VideoToolbox`) y `libx264` con límite de hilos de CPU (~50%).
+- **Indicador en la Barra de Menús con Popover Liquid Glass:** Mientras hay un lote en proceso, muestra en la barra de menús de macOS el ícono de cámara y el contador en vivo (`31/55`) y despliega un popover nativo Liquid Glass con el avance global, tiempo restante, porcentaje y acceso directo a la ventana principal.
+- **Control Total de Cola y Reanudación Resiliente (JSON):** Cancelación inmediata de `ffmpeg` con conteo exacto de cancelados, botón **Cancelar todo** y botón **Continuar después** respaldado por memoria corta en JSON (`pending_session.json`) que sobrevive a cierres normales (`Cmd+Q`) o forzados.
+- **Seguridad Absoluta de Archivos y Notificaciones:** Valida integridad (`terminationStatus == 0`, tamaño > 0, duración concordante) antes de enviar el original a la **Papelera de macOS** (`FileManager.trashItem`) y muestra el ahorro total al finalizar junto con una notificación nativa.
 
 ---
 
-## 📸 Capturas de la Aplicación (V2)
+## 📸 Capturas de la Aplicación
 
 | Inicio (Dropzone Múltiple) | Confirmación y Opciones |
 | :---: | :---: |
-| ![Inicio V2](assets/InicioV2.png) | ![Confirmar Compresión V2](assets/ConfirmarCompresionV2.png) |
+| ![Inicio](assets/InicioV2.png) | ![Confirmar Compresión](assets/ConfirmarCompresionV2.png) |
 
 | Procesando (Agrupado por Carpeta) | Proceso Completado (Vista Unificada) |
 | :---: | :---: |
-| ![Procesando V2](assets/ConvirtiendoV2.png) | ![Conversión Completada V2](assets/ConversionCompletadaV2.png) |
+| ![Procesando](assets/ConvirtiendoV2.png) | ![Conversión Completada](assets/ConversionCompletadaV2.png) |
+
+### Indicador en la Barra de Menús (macOS)
+<p align="center">
+  <img src="assets/IndicadorBarraMenus.png" alt="Indicador en la barra de menús de macOS">
+</p>
 
 ---
 
@@ -157,6 +164,7 @@ onestepconverter/
 │   │   │   └── VideoRowView.swift      # Fila de video con progreso y botón individual
 │   │   └── Views/
 │   │       ├── MainContainerView.swift # Enrutador de estados de navegación
+│   │       ├── MenuBarProgressView.swift # Indicador de barra de menús y popover Liquid Glass
 │   │       ├── DropzoneView.swift      # Vista 1 e intermedia (Inicio y Confirmar Lote)
 │   │       ├── ConvertingView.swift    # Vista 2 (Cola de conversión y progreso global)
 │   │       └── CompletedView.swift     # Vista 3 (Resumen de métricas de reducción)

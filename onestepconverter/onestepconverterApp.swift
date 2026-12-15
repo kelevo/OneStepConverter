@@ -11,13 +11,28 @@ import SwiftUI
 @main
 struct OneStepConverterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @State private var queueViewModel = QueueViewModel()
+
+    private var isMenuBarVisible: Binding<Bool> {
+        Binding(
+            get: { queueViewModel.screenState == .converting },
+            set: { _ in }
+        )
+    }
 
     var body: some Scene {
         WindowGroup {
-            MainContainerView()
+            MainContainerView(queueViewModel: queueViewModel)
         }
         .windowResizability(.contentSize)
         .defaultSize(width: 760, height: 560)
         .windowStyle(.hiddenTitleBar)
+
+        MenuBarExtra(isInserted: isMenuBarVisible) {
+            MenuBarProgressView(viewModel: queueViewModel)
+        } label: {
+            MenuBarLabelView(viewModel: queueViewModel)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
